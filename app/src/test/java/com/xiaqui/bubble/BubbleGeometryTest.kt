@@ -130,4 +130,14 @@ class BubbleGeometryTest {
             assertEquals(result.window, result.window.intersect(area))
         }
     }
+
+    @Test fun narrowImageKeepsItsCenterNearBothHorizontalEdges() {
+        val screen = Box(0, 0, 400, 600)
+        for (source in listOf(Box(350, 200, 380, 300), Box(20, 200, 50, 300))) {
+            val placement = zoomPlacement(source, screen, 48, 156, 1.75f)
+            // The existing BubbleImage is centered in the full-width window.
+            val drawnCenter = placement.window.left + placement.window.width / 2f
+            assertEquals(source.centerX.toFloat(), drawnCenter, .001f)
+        }
+    }
 }
