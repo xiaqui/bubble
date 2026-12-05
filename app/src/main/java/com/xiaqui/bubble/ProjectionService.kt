@@ -374,8 +374,6 @@ class ProjectionService : Service() {
             reading = Reading(shot, BubbleSelection(sorted))
             checkAfter = SystemClock.elapsedRealtime() + 600
             showBubble()
-            if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
-                SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
         }
     }
 
