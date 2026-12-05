@@ -1,0 +1,489 @@
+package com.xiaqui.bubble
+
+import android.app.Activity
+import android.app.Notification
+import android.app.KeyguardManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Toast
+
+class ProjectionService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val workerThread = HandlerThread("Bubble projection")
+    private lateinit var worker: Handler
+    private lateinit var manager: WindowManager
+    private lateinit var windows: BubbleWindows
+    private lateinit var usage: UsageStatsManager
+    private var receiverRegistered = false
+    private var projection: MediaProjection? = null
+    private var frames: CaptureFrames? = null
+    private lateinit var screen: Screen
+    private lateinit var area: Box
+    private var demo = false
+    private var fixed = false
+    private var diagnostics = false
+    private var until = 0L
+    private var eventStart = 0L
+    private var targetVisible = false
+    private var foreground: Foreground? = null
+    private var foregroundTime = 0L
+    private var activeTarget: Foreground? = null
+    private var busy = false
+    @Volatile private var stopped = false
+    private var checking = false
+    private var reading: Reading? = null
+    private var displayedAt: Box? = null
+    private var checkAfter = 0L
+    private var detector: Detector? = null // Owned by the worker.
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() { stopSession() }
+
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            if (width != screen.width || height != screen.height) stopSession(R.string.restart_rotation)
+        }
+    }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { stopSession() }
+    }
+    private val monitor = object : Runnable {
+        override fun run() {
+            if (!checkSession()) return
+            val front = refreshForeground()
+            if (!targetVisible) {
+                if (isTarget(front)) {
+                    targetVisible = true
+                    activeTarget = checkNotNull(front)
+                    showLauncher()
+                } else if (SystemClock.elapsedRealtime() >= until) {
+                    stopSession()
+                }
+            } else if (!stillAtTarget(front)) {
+                stopSession()
+            } else if (!busy && !checking && reading != null && SystemClock.elapsedRealtime() >= checkAfter) {
+                checkPage()
+            }
+            if (!stopped) main.postDelayed(this, 275)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        manager = getSystemService(WindowManager::class.java)
+        usage = getSystemService(UsageStatsManager::class.java)
+        windows = BubbleWindows(this, manager)
+        workerThread.start()
+        worker = Handler(workerThread.looper)
+        val off = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, off, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenOff, off)
+        receiverRegistered = true
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP || stopped) {
+            stopSession()
+            return START_NOT_STICKY
+        }
+        if (projection != null) return START_NOT_STICKY
+
+        try {
+            startForeground(1, notification())
+            @Suppress("DEPRECATION")
+            val consent = intent?.getParcelableExtra<Intent>(CONSENT) ?: error("Missing consent")
+            demo = intent.getBooleanExtra(DEMO, false)
+            fixed = intent.getBooleanExtra(FIXED, false)
+            diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
+            if (!checkSession()) return START_NOT_STICKY
+            screen = readScreen()
+            area = usableArea(screen)
+            val capture = getSystemService(MediaProjectionManager::class.java)
+                .getMediaProjection(Activity.RESULT_OK, consent) ?: error("Missing projection")
+            projection = capture
+            capture.registerCallback(projectionCallback, main)
+            val display = capture.createVirtualDisplay(
+                "Bubble Overlay", screen.width, screen.height, screen.dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, null
+            ) ?: error("Missing virtual display")
+            frames = CaptureFrames(worker, display, screen.width, screen.height)
+            until = SystemClock.elapsedRealtime() + 60_000
+            eventStart = System.currentTimeMillis() - 2_000
+            main.post(monitor)
+        } catch (_: RuntimeException) {
+            stopSession(R.string.capture_failed)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::screen.isInitialized && screen != readScreen()) stopSession(R.string.restart_rotation)
+    }
+
+    override fun onDestroy() {
+        release()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun notification(): Notification {
+        val notifications = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+        )
+        val stop = PendingIntent.getService(this, 1, Intent(this, ProjectionService::class.java).setAction(STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
+        else Notification.Builder(this)
+        return builder.setSmallIcon(R.drawable.ic_bubble)
+            .setContentTitle(getString(R.string.projection_active))
+            .setContentText(getString(R.string.projection_waiting))
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(R.drawable.ic_bubble, getString(R.string.stop), stop).build())
+            .build()
+    }
+
+    private fun refreshForeground(): Foreground? {
+        val now = System.currentTimeMillis()
+        if (now < foregroundTime) {
+            foreground = null
+            foregroundTime = 0
+        }
+        val since = maxOf(minOf(eventStart, now), now - 3_000)
+        val events = usage.queryEvents(since, now) ?: return null
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent() && events.getNextEvent(event)) {
+            if (event.timeStamp < foregroundTime) continue
+            val participant = Foreground(event.packageName, event.className)
+            @Suppress("DEPRECATION")
+            when (event.eventType) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    foreground = participant
+                    foregroundTime = event.timeStamp
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    if (foreground == participant) {
+                        foreground = null
+                        foregroundTime = event.timeStamp
+                    }
+                }
+            }
+        }
+        return foreground
+    }
+
+    private fun isTarget(front: Foreground?): Boolean {
+        if (front == null) return false
+        if (demo) return front.pkg == packageName && front.activity == DemoActivity::class.java.name
+        return front.pkg in BOOKLIVE_PACKAGES
+    }
+
+    private fun stillAtTarget(front: Foreground?) =
+        isTarget(front) && (demo || front?.pkg == activeTarget?.pkg)
+
+    private fun checkSession(): Boolean {
+        if (stopped) return false
+        if (!Settings.canDrawOverlays(this) || !hasUsageAccess() ||
+            !getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            stopSession()
+            return false
+        }
+        if (::screen.isInitialized && screen != readScreen()) {
+            stopSession(R.string.restart_rotation)
+            return false
+        }
+        return true
+    }
+
+    private fun showLauncher() {
+        if (stopped) return
+        reading = null
+        displayedAt = null
+        busy = false
+        checking = false
+        window { windows.launcher(area, ::capture) }
+    }
+
+    private fun capture() {
+        if (busy || !checkSession()) return
+        if (!stillAtTarget(refreshForeground())) {
+            stopSession()
+            return
+        }
+        val started = SystemClock.elapsedRealtime()
+        busy = true
+        window { windows.clear() }
+        val source = frames ?: return
+        main.postDelayed({
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                stopSession()
+                return@postDelayed
+            }
+            val consentedTarget = checkNotNull(foreground)
+            val foregroundAtRequest = foregroundTime
+            worker.post {
+                if (stopped) return@post
+                source.request { image ->
+                    val shot = runCatching {
+                        if (stopped || departedSince(consentedTarget, foregroundAtRequest)) {
+                            main.post { stopSession() }
+                            return@runCatching null
+                        }
+                        val signature = image?.signature() ?: return@runCatching null
+                        if (signature.isBlack) null else Shot(image.toBitmap(), signature)
+                    }.getOrNull()
+                    worker.post {
+                        if (stopped) shot?.bitmap?.recycle()
+                        else if (shot == null) main.post { failure(R.string.capture_failed) }
+                        else if (runCatching { departedSince(consentedTarget, foregroundAtRequest) }.getOrDefault(true)) {
+                            shot.bitmap.recycle()
+                            main.post { stopSession() }
+                        } else analyze(shot, source, started, consentedTarget, foregroundAtRequest)
+                    }
+                }
+            }
+        }, 120)
+    }
+
+    // Check newly reported activity changes again on the worker before copying and using pixels.
+    private fun departedSince(target: Foreground, stamp: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (now < stamp || !hasUsageAccess()) return true
+        val events = usage.queryEvents(maxOf(stamp, now - 3_000), now) ?: return true
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent() && events.getNextEvent(event)) {
+            if (event.timeStamp <= stamp) continue
+            @Suppress("DEPRECATION")
+            when (event.eventType) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    if (event.packageName != target.pkg || demo && event.className != target.activity) return true
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    if (event.packageName == target.pkg && event.className == target.activity) return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun analyze(
+        shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long
+    ) {
+        val result = try {
+            if (fixed) {
+                val w = shot.bitmap.width
+                val h = shot.bitmap.height
+                Detection(listOf(Bubble(Box(w / 3, h * 2 / 5, w * 2 / 3, h * 3 / 5))), 0)
+            } else {
+                val active = detector ?: Detector(assets).also { detector = it }
+                active.detect(shot.bitmap)
+            }
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+        if (stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)) {
+            shot.bitmap.recycle()
+            main.post { stopSession() }
+            return
+        }
+        if (result == null || result.bubbles.isEmpty()) {
+            shot.bitmap.recycle()
+            main.post { failure(if (result == null) R.string.detector_failed else R.string.no_bubbles) }
+            return
+        }
+
+        // Both display modes leave the overlay hidden until a fresh frame agrees with the original page.
+        source.request { image ->
+            val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
+            val current = if (departed) null else runCatching { image?.signature() }.getOrNull()
+            val samePage = shot.signature.matches(current)
+            main.post {
+                if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
+                    shot.bitmap.recycle()
+                    stopSession()
+                } else if (!samePage) {
+                    shot.bitmap.recycle()
+                    showLauncher()
+                } else {
+                    showResult(shot, result, started)
+                }
+            }
+        }
+    }
+
+    private fun showResult(shot: Shot, result: Detection, started: Long) {
+        val sorted = readingOrder(result.bubbles)
+        if (diagnostics) {
+            shot.bitmap.recycle()
+            window { windows.outlines(area, sorted) }
+            main.postDelayed({ showLauncher() }, 2500)
+        } else {
+            reading = Reading(shot, BubbleSelection(sorted))
+            checkAfter = SystemClock.elapsedRealtime() + 600
+            showBubble()
+        }
+        if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
+            SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showBubble() {
+        val selected = reading ?: return
+        if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            stopSession()
+            return
+        }
+        window {
+            displayedAt = windows.zoom(area, selected.shot.bitmap, selected.selection.current,
+                selected.selection.hasPrevious, {
+                    selected.selection.previous()
+                    showBubble()
+                }, {
+                    if (selected.selection.next()) showBubble() else showLauncher()
+                }, ::showLauncher)
+        }
+        busy = false
+    }
+
+    private fun checkPage() {
+        val selected = reading ?: return
+        val covered = displayedAt ?: return
+        val source = frames ?: return
+        val consentedTarget = foreground ?: return
+        val stamp = foregroundTime
+        checking = true
+        worker.post {
+            if (stopped) return@post
+            source.request { image ->
+                val signature = runCatching {
+                    if (stopped || departedSince(consentedTarget, stamp)) {
+                        main.post { stopSession() }
+                        null
+                    } else image?.signature()
+                }.getOrNull()
+                main.post complete@{
+                    if (stopped || reading !== selected) return@complete
+                    checking = false
+                    if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                        stopSession()
+                        return@complete
+                    }
+                    // Mask both observed positions if navigation happened while a frame was arriving.
+                    val nextCovered = displayedAt ?: return@complete
+                    val ignored = covered.union(nextCovered)
+                    checkAfter = SystemClock.elapsedRealtime() + 900
+                    if (!selected.shot.signature.matches(signature, ignored)) showLauncher()
+                }
+            }
+        }
+    }
+
+    private fun failure(message: Int) {
+        if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            stopSession()
+            return
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        showLauncher()
+    }
+
+    private inline fun window(action: () -> Unit) {
+        try {
+            action()
+        } catch (_: RuntimeException) {
+            stopSession(R.string.capture_failed)
+        }
+    }
+
+    private fun stopSession(message: Int? = null) {
+        if (stopped) return
+        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        release()
+        stopSelf()
+    }
+
+    private fun release() {
+        if (stopped) return
+        stopped = true
+        main.removeCallbacksAndMessages(null)
+        runCatching { windows.clear() }
+        reading = null
+        displayedAt = null
+        if (receiverRegistered) unregisterReceiver(screenOff)
+        val active = projection
+        projection = null
+        active?.unregisterCallback(projectionCallback)
+        active?.stop()
+        val source = frames
+        frames = null
+        worker.post {
+            source?.close()
+            try {
+                detector?.close()
+            } finally {
+                workerThread.quitSafely()
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
+        else @Suppress("DEPRECATION") stopForeground(true)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readScreen(): Screen {
+        val display = manager.defaultDisplay
+        val metrics = DisplayMetrics().also(display::getRealMetrics)
+        return Screen(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, display.rotation)
+    }
+
+    private fun usableArea(screen: Screen): Box {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val insets = manager.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            return Box(insets.left, insets.top, screen.width - insets.right, screen.height - insets.bottom)
+        }
+        return Box(0, dp(24), screen.width, (screen.height - dp(48)).coerceAtLeast(dp(25)))
+    }
+
+    private data class Foreground(val pkg: String, val activity: String?)
+    private data class Screen(val width: Int, val height: Int, val dpi: Int, val rotation: Int)
+    private data class Shot(val bitmap: Bitmap, val signature: PageSignature)
+    private data class Reading(val shot: Shot, val selection: BubbleSelection)
+
+    internal companion object {
+        const val CONSENT = "consent"
+        const val DEMO = "demo"
+        const val FIXED = "fixed"
+        const val DIAGNOSTICS = "diagnostics"
+        const val STOP = "stop"
+        private const val CHANNEL = "projection"
+        private val BOOKLIVE_PACKAGES = setOf("jp.booklive.reader", "jp.booklive.reader2")
+    }
+}

@@ -1,7 +1,7 @@
 # TASK — Bubble Overlay 初期技術検証・試作
 
 起案日：2026-12-05 JST
-状態：着手待ち
+状態：第8節の差戻し対応をDraft PR #1に実装。再審査待ち（docs/WORK_PROGRESS.md を参照）
 対象：xiaqui/bubble（独立Androidアプリ Bubble Overlay、private repo）
 基準：main の Android template 初期コミット 07e5070160bcbd38297747b34676970edfff9cf0
 
@@ -107,3 +107,13 @@ BookLiveの漫画閲覧画面に、Google Play ブックスのBubble Zoomに相�
 - 倫の品質審査後、既存の共通署名鍵と最小の配送経路で署名済みAPKを用意し、通常ReleaseでAppDateから実機検収可能にする。配送の実行条件は着手時点の共通規約と稼働済みの配送実装を照合する。private repoであるため既存認証とAppDate取得可否を確認する。必要な既存Secrets等が利用できなければ具体的な不足を報告し、別鍵を勝手に正式鍵として採用しない。
 - 実機検収合格と社長の「まじおk」後に倫がGitHubでmergeする。検収済みAPKを再ビルド・再署名・再配送しない。新しい配送基盤や検収専用Releaseを作らない。
 - 未検証の端末や未取得のAPKを成功扱いしない。報告にはbranch、head SHA、PR、test/CI、レビュー、APK、実機未検収事項を明記する。
+
+## 8. 倫の品質審査差戻し（2026-12-05、現在有効）
+
+PR #1 の head ec8e3b6d4da612b73897440ff775f0a7fee0a495 を審査。Phase 0〜3の試作構成・debug CI・正式鍵分離・端末内処理は初期目的に適合。以下の修正と再審査まで品質承認を保留する。既存branch/PRを継続し、初期実装をやり直さない。
+
+1. P2：ProjectionService.capture() から analyze() の推論完了までOverlayを外すため、その間に同一BookLive activityでページをめくると旧ページの吹き出しが新ページに表示され得る。表示開始前に既存PageSignature等で軽量に再確認し、変化があれば旧結果を捨てて起動ボタンに戻す。既存CaptureFramesと判定を再利用し、常時推論や複雑な監視を増やさない。回帰検証を追加する。
+2. 配送準備：現行workflowはdebug Artifactのみ。既存の稼働済み配送方式を参照して正式署名・通常Release・AppDate取得のための最小構成を準備する。正式鍵を実装・自動テストに渡さない。追加の手動履歴指紋や監査値等を導入しない。利用できないSecrets・認証等があれば具体的に報告する。正式署名・公開は修正後の倫の品質審査合格まで実行しない。
+3. 途中保存、独立レビュー、修正後headのtest/lint/build/CI、PR更新、報告まで完走する。BookLive実機・旧端末での性能は未検収とする。実機合格・社長のまじおkまではmergeしない。
+
+審査記録： https://github.com/xiaqui/bubble/pull/1#pullrequestreview-6202470323
