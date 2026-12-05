@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/release/request.json']
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/release/request.json']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,21 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Test, lint and build
-        run: gradle testDebugUnitTest lintDebug assembleDebug --no-daemon
+        run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
+      - name: Verify release handoff with a disposable key
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/sign-release.sh
+          bash -n .github/scripts/publish-release.sh
+          signer=$(mktemp -d "$RUNNER_TEMP/bubble-dummy.XXXXXXXX")
+          trap 'rm -rf -- "$signer"' EXIT
+          sdkmanager 'build-tools;35.0.0'
+          keytool -genkeypair -keystore "$signer/test.jks" -storetype JKS -alias test \
+            -storepass temporary -keypass temporary -dname 'CN=Bubble CI' -keyalg RSA -keysize 2048 -validity 1
+          KEYSTORE_BASE64=$(base64 -w0 "$signer/test.jks") KEYSTORE_PASSWORD=temporary \
+            KEY_ALIAS=test KEY_PASSWORD=temporary GITHUB_OUTPUT="$signer/outputs" \
+            bash .github/scripts/sign-release.sh app/build/outputs/apk/release/app-release-unsigned.apk "$signer/out"
+          (cd "$signer/out" && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 3
