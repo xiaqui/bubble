@@ -1,0 +1,58 @@
+package com.xiaqui.bubble
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PageFollowTest {
+    private fun frame(color: Int) = PageSignature.sample(240, 360) { _, _ -> color }
+    private val pageA = frame(0xffeeeeee.toInt())
+    private val pageB = frame(0xff666666.toInt())
+    private val pageC = frame(0xffbbbbbb.toInt())
+    private val black = frame(0xff000000.toInt())
+
+    @Test fun followsOnlyAfterManualStartAndDoesNotRepeatOrReopenTheSamePage() {
+        val follow = PageFollow()
+        assertFalse(follow.active)
+        assertFalse(follow.ready(pageA, pageA))
+        follow.submitted(pageA)
+        assertTrue(follow.active)
+        repeat(20) { assertFalse(follow.changed(pageA)) }
+        assertTrue(follow.ready(pageB, pageB))
+        follow.submitted(pageB)
+        repeat(20) { assertFalse(follow.changed(pageB)) }
+        assertTrue(follow.ready(pageA, pageA))
+    }
+
+    @Test fun middleAndInvalidFramesDoNotStartRecognition() {
+        val follow = PageFollow()
+        follow.submitted(pageA)
+        assertFalse(follow.ready(pageB, pageC))
+        assertFalse(follow.ready(pageB, null))
+        assertFalse(follow.ready(pageB, black))
+        assertFalse(follow.changed(black))
+        assertFalse(follow.changed(null))
+        assertTrue(follow.ready(pageC, pageC))
+    }
+
+    @Test fun aPageAttemptedWithoutDetectionsStillWaitsForANewPage() {
+        val follow = PageFollow()
+        follow.submitted(pageA)
+        assertTrue(follow.ready(pageB, pageB))
+        follow.submitted(pageB)
+        assertFalse(follow.ready(pageB, pageB))
+        assertTrue(follow.ready(pageC, pageC))
+        assertFalse(pageB.matches(pageC))
+    }
+
+    @Test fun theButtonAndZoomWindowDoNotTriggerAChangeByThemselves() {
+        val follow = PageFollow()
+        follow.submitted(pageA)
+        val covered = Box(0, 40, 100, 300)
+        val overlay = PageSignature.sample(240, 360) { x, y ->
+            if (covered.contains(x, y)) 0xff242424.toInt() else 0xffeeeeee.toInt()
+        }
+        assertFalse(follow.changed(overlay, covered))
+        assertTrue(follow.changed(pageB, covered))
+    }
+}

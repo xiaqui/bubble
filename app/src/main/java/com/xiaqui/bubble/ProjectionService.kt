@@ -57,6 +57,8 @@ class ProjectionService : Service() {
     private var busy = false
     @Volatile private var stopped = false
     private var checking = false
+    private val pageFollow = PageFollow()
+    private var windowGeneration = 0
     private var reading: Reading? = null
     private var displayedAt: Box? = null
     private var checkAfter = 0L
@@ -85,7 +87,7 @@ class ProjectionService : Service() {
                 }
             } else if (!stillAtTarget(front)) {
                 stopSession()
-            } else if (!busy && !checking && reading != null && SystemClock.elapsedRealtime() >= checkAfter) {
+            } else if (!busy && !checking && pageFollow.active && SystemClock.elapsedRealtime() >= checkAfter) {
                 checkPage()
             }
             if (!stopped) main.postDelayed(this, 275)
@@ -224,56 +226,87 @@ class ProjectionService : Service() {
         return true
     }
 
-    private fun showLauncher() {
+    private fun showLauncher(message: Int? = null) {
         if (stopped) return
         reading = null
-        displayedAt = null
+        windowGeneration++
         busy = false
         checking = false
-        window { windows.launcher(area, ::capture) }
+        checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
+        window { displayedAt = windows.launcher(area, message) { capture() } }
     }
 
-    private fun capture() {
+    private fun capture(automatic: Boolean = false) {
         if (busy || !checkSession()) return
         if (!stillAtTarget(refreshForeground())) {
             stopSession()
             return
         }
+        val source = frames ?: return
         val started = SystemClock.elapsedRealtime()
         busy = true
+        checking = false
+        windowGeneration++
         window { windows.clear() }
-        val source = frames ?: return
         main.postDelayed({
             if (!checkSession() || !stillAtTarget(refreshForeground())) {
                 stopSession()
                 return@postDelayed
             }
-            val consentedTarget = checkNotNull(foreground)
-            val foregroundAtRequest = foregroundTime
+            val target = checkNotNull(foreground)
+            val stamp = foregroundTime
             worker.post {
                 if (stopped) return@post
-                source.request { image ->
-                    val shot = runCatching {
-                        if (stopped || departedSince(consentedTarget, foregroundAtRequest)) {
-                            main.post { stopSession() }
-                            return@runCatching null
+                if (automatic) {
+                    source.request { image ->
+                        val candidate = runCatching {
+                            if (canReadFrame(target, stamp)) image?.signature() else null
+                        }.getOrNull()
+                        if (candidate == null || !pageFollow.changed(candidate)) {
+                            main.post { showLauncher() }
+                        } else {
+                            worker.postDelayed({
+                                requestShot(source, started, target, stamp, candidate)
+                            }, PAGE_SETTLE_MS)
                         }
-                        val arrived = SystemClock.elapsedRealtime()
-                        val signature = image?.signature() ?: return@runCatching null
-                        if (signature.isBlack) null else Shot(image.toBitmap(), signature, arrived - started,
-                            SystemClock.elapsedRealtime() - arrived)
-                    }.getOrNull()
-                    worker.post {
-                        if (stopped) shot?.bitmap?.recycle()
-                        else if (shot == null) main.post { failure(R.string.capture_failed) }
-                        else if (runCatching { departedSince(consentedTarget, foregroundAtRequest) }.getOrDefault(true)) {
-                            shot.bitmap.recycle()
-                            main.post { stopSession() }
-                        } else analyze(shot, source, started, consentedTarget, foregroundAtRequest)
                     }
-                }
+                } else requestShot(source, started, target, stamp)
             }
         }, 120)
+    }
+
+    private fun requestShot(
+        source: CaptureFrames, started: Long, target: Foreground, stamp: Long, candidate: PageSignature? = null
+    ) {
+        if (stopped) return
+        source.request { image ->
+            val shot = runCatching {
+                if (!canReadFrame(target, stamp)) return@runCatching null
+                val arrived = SystemClock.elapsedRealtime()
+                val signature = image?.signature() ?: return@runCatching null
+                if (signature.isBlack || candidate != null && !pageFollow.ready(candidate, signature))
+                    return@runCatching null
+                Shot(image.toBitmap(), signature, arrived - started, SystemClock.elapsedRealtime() - arrived)
+            }.getOrNull()
+            // Let CaptureFrames release its current reader before analyze requests a new one.
+            worker.post {
+                if (!canReadFrame(target, stamp)) shot?.bitmap?.recycle()
+                else if (shot == null) main.post {
+                    if (candidate == null) failure(R.string.capture_failed) else showLauncher()
+                }
+                else {
+                    if (!fixed && !diagnostics) pageFollow.submitted(shot.signature)
+                    analyze(shot, source, started, target, stamp, automatic = candidate != null)
+                }
+            }
+        }
+    }
+
+    private fun canReadFrame(target: Foreground, stamp: Long): Boolean {
+        if (stopped) return false
+        if (!runCatching { departedSince(target, stamp) }.getOrDefault(true)) return true
+        main.post { stopSession() }
+        return false
     }
 
     // Check newly reported activity changes again on the worker before copying and using pixels.
@@ -298,7 +331,7 @@ class ProjectionService : Service() {
     }
 
     private fun analyze(
-        shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long
+        shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long, automatic: Boolean
     ) {
         val result = try {
             if (fixed) {
@@ -324,7 +357,10 @@ class ProjectionService : Service() {
         }
         if (result == null || result.bubbles.isEmpty()) {
             shot.bitmap.recycle()
-            main.post { failure(if (result == null) R.string.detector_failed else R.string.no_bubbles) }
+            main.post {
+                if (automatic) showLauncher()
+                else failure(if (result == null) R.string.detector_failed else R.string.no_bubbles)
+            }
             return
         }
 
@@ -390,13 +426,13 @@ class ProjectionService : Service() {
                     showBubble()
                 }, {
                     if (selected.selection.next()) showBubble() else showLauncher()
-                }, ::showLauncher)
+                }, { showLauncher() })
         }
         busy = false
     }
 
     private fun checkPage() {
-        val selected = reading ?: return
+        val generation = windowGeneration
         val covered = displayedAt ?: return
         val source = frames ?: return
         val consentedTarget = foreground ?: return
@@ -406,13 +442,10 @@ class ProjectionService : Service() {
             if (stopped) return@post
             source.request { image ->
                 val signature = runCatching {
-                    if (stopped || departedSince(consentedTarget, stamp)) {
-                        main.post { stopSession() }
-                        null
-                    } else image?.signature()
+                    if (canReadFrame(consentedTarget, stamp)) image?.signature() else null
                 }.getOrNull()
                 main.post complete@{
-                    if (stopped || reading !== selected) return@complete
+                    if (stopped || generation != windowGeneration) return@complete
                     checking = false
                     if (!checkSession() || !stillAtTarget(refreshForeground())) {
                         stopSession()
@@ -421,8 +454,12 @@ class ProjectionService : Service() {
                     // Mask both observed positions if navigation happened while a frame was arriving.
                     val nextCovered = displayedAt ?: return@complete
                     val ignored = covered.union(nextCovered)
-                    checkAfter = SystemClock.elapsedRealtime() + 900
-                    if (!selected.shot.signature.matches(signature, ignored)) showLauncher()
+                    checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
+                    if (pageFollow.changed(signature, ignored)) {
+                        capture(automatic = true)
+                    } else if ((signature == null || signature.isBlack) && reading != null) {
+                        showLauncher()
+                    }
                 }
             }
         }
@@ -433,8 +470,12 @@ class ProjectionService : Service() {
             stopSession()
             return
         }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        showLauncher()
+        if (fixed || diagnostics) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            showLauncher()
+        } else {
+            showLauncher(message)
+        }
     }
 
     private inline fun window(action: () -> Unit) {
@@ -509,6 +550,8 @@ class ProjectionService : Service() {
         const val DIAGNOSTICS = "diagnostics"
         const val ZOOM_LEVEL = "zoom_level"
         const val STOP = "stop"
+        private const val PAGE_POLL_MS = 900L
+        private const val PAGE_SETTLE_MS = 200L
         private const val CHANNEL = "projection"
         private val BOOKLIVE_PACKAGES = setOf("jp.booklive.reader", "jp.booklive.reader2")
     }
