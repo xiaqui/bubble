@@ -23,6 +23,14 @@ class PanelOrderTest {
         )
     }
 
+    @Test fun ignoresAFalseHorizontalGutterAcrossABrightOutlinedTallPanel() {
+        order(
+            listOf(bubble(350, 60), bubble(280, 175), bubble(350, 350), bubble(280, 490),
+                bubble(100, 70), bubble(50, 395)),
+            listOf(Box(221, 14, 224, 624), Box(242, 12, 468, 306), Box(242, 326, 468, 626))
+        )
+    }
+
     @Test fun fullWidthGutterKeepsOrdinaryTwoByTwoInRows() {
         order(
             listOf(bubble(350, 65), bubble(60, 80), bubble(350, 355), bubble(60, 370)),

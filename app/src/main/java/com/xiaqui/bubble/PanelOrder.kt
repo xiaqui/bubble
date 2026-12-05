@@ -26,11 +26,13 @@ internal fun panelReadingOrder(
             val crossEnd = if (acrossRows) right else bottom
             if (end - start < 5 || crossEnd - crossStart < 4) return null
 
-            val lightCounts = IntArray(end - start) { offset ->
+            fun isLight(offset: Int, cross: Int): Boolean {
                 val line = start + offset
-                (crossStart until crossEnd).count { cross ->
-                    if (acrossRows) light[line * columns + cross] else light[cross * columns + line]
-                }
+                return if (acrossRows) light[line * columns + cross] else light[cross * columns + line]
+            }
+
+            val lightCounts = IntArray(end - start) { offset ->
+                (crossStart until crossEnd).count { cross -> isLight(offset, cross) }
             }
             val span = crossEnd - crossStart
             val gutters = mutableListOf<IntRange>()
@@ -49,6 +51,12 @@ internal fun panelReadingOrder(
                 val after = (gutter.last + 1 until minOf(lightCounts.size, gutter.last + 1 + probe))
                 if (before.none { lightCounts[it] * 100 <= span * 80 } ||
                     after.none { lightCounts[it] * 100 <= span * 80 }) continue
+                // A dark line continuing through the gap can be the frame of a panel spanning it.
+                val crossedByFrame = (crossStart until crossEnd).any { cross ->
+                    gutter.all { !isLight(it, cross) } &&
+                        before.all { !isLight(it, cross) } && after.all { !isLight(it, cross) }
+                }
+                if (crossedByFrame) continue
                 val center = start + (gutter.first + gutter.last + 1) / 2
                 val cut = if (acrossRows) center * height / rows else center * width / columns
                 if (group.any { bubble ->

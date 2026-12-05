@@ -103,7 +103,7 @@ class BubbleGeometryTest {
         assertEquals(listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f),
             List(ZoomLevels.COUNT, ZoomLevels::scale))
         assertEquals(ZoomLevels.DEFAULT_INDEX, ZoomLevels.index(-1))
-        assertEquals(1.75f, ZoomLevels.scale(9))
+        assertEquals(1.75f, ZoomLevels.scale(9), 0f)
     }
 
     @Test fun footerWidthDoesNotIncreaseImageScale() {
@@ -111,7 +111,7 @@ class BubbleGeometryTest {
         val narrow = Box(175, 180, 215, 250)
         for (scale in listOf(1f, 1.75f, 2.25f, 3f)) {
             val result = zoomPlacement(narrow, area, 48, 156, scale)
-            assertEquals(scale, result.scale)
+            assertEquals(scale, result.scale, 0f)
             assertEquals(156, result.window.width)
             assertEquals(result.window, result.window.intersect(area))
         }

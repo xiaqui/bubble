@@ -369,7 +369,7 @@ class ProjectionService : Service() {
                     }
                 }, 250)
             }
-            main.postDelayed({ showLauncher() }, 6500)
+            main.postDelayed({ showLauncher() }, 2500)
         } else {
             reading = Reading(shot, BubbleSelection(sorted))
             checkAfter = SystemClock.elapsedRealtime() + 600
