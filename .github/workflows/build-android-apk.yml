@@ -23,6 +23,10 @@ jobs:
           gradle-version: '8.7'
       - name: Test, lint and build
         run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Verify release handoff with a disposable key
         run: |
           set -euo pipefail
@@ -30,7 +34,6 @@ jobs:
           bash -n .github/scripts/publish-release.sh
           signer=$(mktemp -d "$RUNNER_TEMP/bubble-dummy.XXXXXXXX")
           trap 'rm -rf -- "$signer"' EXIT
-          sdkmanager 'build-tools;35.0.0'
           keytool -genkeypair -keystore "$signer/test.jks" -storetype JKS -alias test \
             -storepass temporary -keypass temporary -dname 'CN=Bubble CI' -keyalg RSA -keysize 2048 -validity 1
           KEYSTORE_BASE64=$(base64 -w0 "$signer/test.jks") KEYSTORE_PASSWORD=temporary \
