@@ -87,7 +87,8 @@ class ProjectionService : Service() {
                 }
             } else if (!stillAtTarget(front)) {
                 stopSession()
-            } else if (!busy && !checking && pageFollow.active && SystemClock.elapsedRealtime() >= checkAfter) {
+            } else if (!busy && !checking && pageFollow.observes(fixed && reading != null) &&
+                SystemClock.elapsedRealtime() >= checkAfter) {
                 checkPage()
             }
             if (!stopped) main.postDelayed(this, 275)
@@ -474,6 +475,7 @@ class ProjectionService : Service() {
 
     private fun checkPage() {
         val generation = windowGeneration
+        val fixedPage = if (fixed) reading?.shot?.signature else null
         val covered = displayedAt ?: return
         val source = frames ?: return
         val consentedTarget = foreground ?: return
@@ -496,7 +498,9 @@ class ProjectionService : Service() {
                     val nextCovered = displayedAt ?: return@complete
                     val ignored = covered.union(nextCovered)
                     checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-                    if (pageFollow.changed(signature, ignored)) {
+                    if (fixedPage != null) {
+                        if (!fixedPage.matches(signature, ignored)) showLauncher()
+                    } else if (pageFollow.changed(signature, ignored)) {
                         capture(automatic = true)
                     } else if ((signature == null || signature.isBlack) && reading != null) {
                         showLauncher()

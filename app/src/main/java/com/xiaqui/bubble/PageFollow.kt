@@ -6,6 +6,8 @@ internal class PageFollow {
 
     val active: Boolean get() = submitted != null
 
+    fun observes(fixedOverlayVisible: Boolean): Boolean = active || fixedOverlayVisible
+
     fun submitted(page: PageSignature) {
         submitted = page
     }

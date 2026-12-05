@@ -76,4 +76,14 @@ class PageFollowTest {
         assertFalse(demo.consume(pending))
         assertFalse(DemoPageRevision().consume(demo.token))
     }
+
+    @Test fun fixedOverlayChecksItsPageWithoutArmingAutomaticRecognition() {
+        val follow = PageFollow()
+        assertTrue(follow.observes(fixedOverlayVisible = true))
+        assertFalse(follow.observes(fixedOverlayVisible = false))
+        val covered = Box(0, 0, 20, 40)
+        assertTrue(pageA.matches(pageA, covered))
+        assertFalse(pageA.matches(pageB, covered))
+        assertFalse(follow.ready(pageB, pageB))
+    }
 }
