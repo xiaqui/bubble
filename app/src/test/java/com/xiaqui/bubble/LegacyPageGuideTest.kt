@@ -24,6 +24,12 @@ class LegacyPageGuideTest {
         assertNull(legacyPageGuide(23, true, true, usable, middle, 90, 44, 12))
     }
 
+    @Test fun reservesSpaceForASideSystemBarOrFallsBackToManual() {
+        val zoom = Box(180, 240, 400, 440)
+        assertEquals(Box(60, 318, 120, 362), legacyPageGuide(23, true, true, usable, zoom, 60, 44, 40))
+        assertNull(legacyPageGuide(23, true, true, usable, zoom, 60, 44, 41))
+    }
+
     @Test fun separateGuideAndZoomMasksLeaveOtherPageChangesVisible() {
         val guide = Box(25, 115, 90, 320)
         val zoom = Box(260, 80, 385, 480)

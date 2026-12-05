@@ -8,6 +8,10 @@ internal class PageFollow {
 
     fun observes(fixedOverlayVisible: Boolean): Boolean = active || fixedOverlayVisible
 
+    fun reset() {
+        submitted = null
+    }
+
     fun submitted(page: PageSignature) {
         submitted = page
     }

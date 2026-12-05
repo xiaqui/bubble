@@ -25,15 +25,19 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     private var guideView: View? = null
 
     fun clear() {
-        val guide = guideView
         val view = current
-        guideView = null
         current = null
         try {
-            if (guide != null) manager.removeViewImmediate(guide)
+            clearPageGuide()
         } finally {
             if (view != null) manager.removeViewImmediate(view)
         }
+    }
+
+    fun clearPageGuide() {
+        val guide = guideView ?: return
+        guideView = null
+        manager.removeViewImmediate(guide)
     }
 
     fun pageGuide(bounds: Box): Boolean {
@@ -72,7 +76,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
-        previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit
+        previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit, dismissOutside: () -> Unit
     ): Box {
         val footer = context.dp(48).coerceAtMost(area.height / 2)
         val placement = zoomPlacement(bubble.bounds, area, footer, context.dp(156), requestedScale)
@@ -97,7 +101,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         val panel = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                    dismiss()
+                    dismissOutside()
                     return false
                 }
                 return super.dispatchTouchEvent(event)
