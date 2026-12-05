@@ -13,7 +13,10 @@ import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal data class Detection(val bubbles: List<Bubble>, val inferenceMs: Long)
+internal data class Detection(
+    val bubbles: List<Bubble>, val inferenceMs: Long = 0, val preprocessMs: Long = 0,
+    val maskMs: Long = 0, val modelInitMs: Long = 0
+)
 
 internal class Detector(assets: AssetManager) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment()
@@ -26,7 +29,8 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
         .order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val pixels = IntArray(WIDTH * HEIGHT)
 
-    fun detect(page: Bitmap): Detection {
+    fun detect(page: Bitmap, modelInitMs: Long): Detection {
+        val begin = SystemClock.elapsedRealtime()
         val mapping = Letterbox(page.width, page.height, WIDTH, HEIGHT)
         val target = mapping.content
         val scaled = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
@@ -46,11 +50,13 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
             .use { tensor ->
                 val start = SystemClock.elapsedRealtime()
                 session.run(mapOf("image" to tensor)).use { result ->
-                    val milliseconds = SystemClock.elapsedRealtime() - start
+                    val afterInference = SystemClock.elapsedRealtime()
                     val logits = (result.get(0) as OnnxTensor).floatBuffer
-                    return Detection(extractMasks(WIDTH, HEIGHT, mapping) { x, y, channel ->
+                    val bubbles = extractMasks(WIDTH, HEIGHT, mapping) { x, y, channel ->
                         logits.get((y * WIDTH + x) * 3 + channel)
-                    }, milliseconds)
+                    }
+                    return Detection(bubbles, afterInference - start, start - begin,
+                        SystemClock.elapsedRealtime() - afterInference, modelInitMs)
                 }
             }
     }

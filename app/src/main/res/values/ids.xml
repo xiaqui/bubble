@@ -1,4 +1,5 @@
 <resources>
     <item name="fixed_mode_checkbox" type="id" />
     <item name="diagnostic_checkbox" type="id" />
+    <item name="zoom_level" type="id" />
 </resources>

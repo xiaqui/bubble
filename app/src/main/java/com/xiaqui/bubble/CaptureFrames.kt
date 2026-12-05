@@ -75,19 +75,13 @@ internal fun Image.toBitmap(): Bitmap {
     val bytes = plane.buffer
     val row = IntArray(width)
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val rows = RgbaRows(bytes, plane.rowStride, plane.pixelStride)
     for (y in 0 until height) {
-        for (x in 0 until width) {
-            val offset = y * plane.rowStride + x * plane.pixelStride
-            row[x] = rgbaAt(bytes, offset)
-        }
+        rows.read(y, row)
         bitmap.setPixels(row, 0, width, 0, y, width, 1)
     }
     return bitmap
 }
-
-private fun rgbaAt(bytes: java.nio.ByteBuffer, offset: Int): Int =
-    (255 shl 24) or ((bytes.get(offset).toInt() and 255) shl 16) or
-        ((bytes.get(offset + 1).toInt() and 255) shl 8) or (bytes.get(offset + 2).toInt() and 255)
 
 internal fun Image.signature(): PageSignature {
     val plane = planes.single()
