@@ -2,7 +2,7 @@
 
 repo: xiaqui/bubble
 parent: bubble.ch
-状態：着手可。本書の第1〜4節のみ現行実装タスク。
+状態：0.2.2の修正を作業ブランチに保存。第1〜4節が現行範囲。
 基準：0.2.1 / code 3、PR #2 実機検収・承認・merge済み（59158f3771c74e7f420c3550c9b17b108d2087bb）。着手時の最新mainを使用する。
 対象：Public repo xiaqui/bubble
 
