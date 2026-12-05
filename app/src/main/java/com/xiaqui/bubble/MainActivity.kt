@@ -54,8 +54,14 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
         }
         button(R.string.usage_access) { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-        fixed = CheckBox(this).apply { id = 1001; setText(R.string.fixed_mode) }
-        diagnostic = CheckBox(this).apply { id = 1002; setText(R.string.diagnostics) }
+        fixed = CheckBox(this).apply {
+            id = R.id.fixed_mode_checkbox
+            setText(R.string.fixed_mode)
+        }
+        diagnostic = CheckBox(this).apply {
+            id = R.id.diagnostic_checkbox
+            setText(R.string.diagnostics)
+        }
         controls.addView(fixed)
         controls.addView(diagnostic)
         button(R.string.start_reader) { askForProjection(READER) }

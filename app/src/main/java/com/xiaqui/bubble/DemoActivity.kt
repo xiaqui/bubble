@@ -27,6 +27,7 @@ class DemoActivity : Activity() {
 
     private class SampleComic(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val balloon = RectF()
         private var page = 0
 
         fun advance() {
@@ -49,7 +50,7 @@ class DemoActivity : Activity() {
                 }
                 val left = x + if (page == 0) 50f else 18f
                 val top = y + if (page == 0) 28f else 137f
-                val balloon = RectF(left, top, left + 138f, top + 90f)
+                balloon.set(left, top, left + 138f, top + 90f)
                 paint.color = Color.BLACK
                 canvas.drawOval(balloon, paint)
                 balloon.inset(3f, 3f)

@@ -1,5 +1,6 @@
 package com.xiaqui.bubble
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,6 +12,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -23,7 +25,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     fun clear() {
         val view = current ?: return
         current = null
-        if (view.isAttachedToWindow) manager.removeViewImmediate(view)
+        manager.removeViewImmediate(view)
     }
 
     fun launcher(area: Box, action: () -> Unit) {
@@ -49,12 +51,20 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             addView(button(R.string.next, next), LinearLayout.LayoutParams(0, -1, 1f))
             addView(button(R.string.close_zoom, dismiss), LinearLayout.LayoutParams(0, -1, 1f))
         }
-        val panel = LinearLayout(context).apply {
+        val panel = object : LinearLayout(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    dismiss()
+                    return false
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             addView(crop, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(controls, LinearLayout.LayoutParams(-1, footer))
         }
-        add(panel, position)
+        add(panel, position, watchOutside = true)
         return position
     }
 
@@ -77,20 +87,33 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         add(drawing, area, touchable = false)
     }
 
-    private fun add(view: View, box: Box, touchable: Boolean = true) {
+    // The captured display coordinates are absolute and independent of the locale.
+    @SuppressLint("RtlHardcoded")
+    private fun add(view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false) {
         clear()
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val touchFlags = when {
+            !touchable -> WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            watchOutside -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            else -> 0
+        }
         val params = WindowManager.LayoutParams(
             box.width, box.height, type,
-            flags or if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            flags or touchFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             x = box.left
             y = box.top
+            if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
             if (!touchable) alpha = .65f
         }
         manager.addView(view, params)

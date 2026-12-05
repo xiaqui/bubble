@@ -26,7 +26,13 @@ internal class CaptureFrames(
             reader = current
             current.setOnImageAvailableListener({ source ->
                 if (reader !== source) return@setOnImageAvailableListener
-                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                val image = try {
+                    source.acquireLatestImage()
+                } catch (_: RuntimeException) {
+                    clear()
+                    consume(null)
+                    return@setOnImageAvailableListener
+                } ?: return@setOnImageAvailableListener
                 try {
                     // Access the plane before closing its reader.
                     consume(image)

@@ -2,6 +2,7 @@ package com.xiaqui.bubble
 
 import android.app.Activity
 import android.app.Notification
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -49,9 +50,11 @@ class ProjectionService : Service() {
     private var eventStart = 0L
     private var targetVisible = false
     private var foreground: Foreground? = null
+    private var foregroundTime = 0L
     private var activeTarget: Foreground? = null
     private var busy = false
-    private var stopped = false
+    @Volatile private var stopped = false
+    private var checking = false
     private var reading: Reading? = null
     private var displayedAt: Box? = null
     private var checkAfter = 0L
@@ -80,7 +83,7 @@ class ProjectionService : Service() {
                 }
             } else if (!stillAtTarget(front)) {
                 stopSession()
-            } else if (!busy && reading != null && SystemClock.elapsedRealtime() >= checkAfter) {
+            } else if (!busy && !checking && reading != null && SystemClock.elapsedRealtime() >= checkAfter) {
                 checkPage()
             }
             if (!stopped) main.postDelayed(this, 275)
@@ -167,18 +170,30 @@ class ProjectionService : Service() {
 
     private fun refreshForeground(): Foreground? {
         val now = System.currentTimeMillis()
-        if (now < eventStart) eventStart = now - 2_000
-        val events = usage.queryEvents(eventStart, now) ?: return null
+        if (now < foregroundTime) {
+            foreground = null
+            foregroundTime = 0
+        }
+        val since = maxOf(minOf(eventStart, now), now - 3_000)
+        val events = usage.queryEvents(since, now) ?: return null
         val event = UsageEvents.Event()
         while (events.hasNextEvent() && events.getNextEvent(event)) {
+            if (event.timeStamp < foregroundTime) continue
+            val participant = Foreground(event.packageName, event.className)
+            @Suppress("DEPRECATION")
             when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> foreground = Foreground(event.packageName, event.className)
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    if (foreground == Foreground(event.packageName, event.className)) foreground = null
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    foreground = participant
+                    foregroundTime = event.timeStamp
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    if (foreground == participant) {
+                        foreground = null
+                        foregroundTime = event.timeStamp
+                    }
                 }
             }
         }
-        eventStart = now
         return foreground
     }
 
@@ -194,7 +209,8 @@ class ProjectionService : Service() {
     private fun checkSession(): Boolean {
         if (stopped) return false
         if (!Settings.canDrawOverlays(this) || !hasUsageAccess() ||
-            !getSystemService(PowerManager::class.java).isInteractive) {
+            !getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             stopSession()
             return false
         }
@@ -210,6 +226,7 @@ class ProjectionService : Service() {
         reading = null
         displayedAt = null
         busy = false
+        checking = false
         window { windows.launcher(area, ::capture) }
     }
 
@@ -228,22 +245,54 @@ class ProjectionService : Service() {
                 stopSession()
                 return@postDelayed
             }
+            val consentedTarget = checkNotNull(foreground)
+            val foregroundAtRequest = foregroundTime
             worker.post {
+                if (stopped) return@post
                 source.request { image ->
                     val shot = runCatching {
+                        if (stopped || departedSince(consentedTarget, foregroundAtRequest)) {
+                            main.post { stopSession() }
+                            return@runCatching null
+                        }
                         val signature = image?.signature() ?: return@runCatching null
                         if (signature.isBlack) null else Shot(image.toBitmap(), signature)
                     }.getOrNull()
                     worker.post {
-                        if (shot == null) main.post { failure(R.string.capture_failed) }
-                        else analyze(shot, started)
+                        if (stopped) shot?.bitmap?.recycle()
+                        else if (shot == null) main.post { failure(R.string.capture_failed) }
+                        else if (runCatching { departedSince(consentedTarget, foregroundAtRequest) }.getOrDefault(true)) {
+                            shot.bitmap.recycle()
+                            main.post { stopSession() }
+                        } else analyze(shot, started, consentedTarget, foregroundAtRequest)
                     }
                 }
             }
         }, 120)
     }
 
-    private fun analyze(shot: Shot, started: Long) {
+    // Check newly reported activity changes again on the worker before copying and using pixels.
+    private fun departedSince(target: Foreground, stamp: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (now < stamp || !hasUsageAccess()) return true
+        val events = usage.queryEvents(maxOf(stamp, now - 3_000), now) ?: return true
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent() && events.getNextEvent(event)) {
+            if (event.timeStamp <= stamp) continue
+            @Suppress("DEPRECATION")
+            when (event.eventType) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    if (event.packageName != target.pkg || demo && event.className != target.activity) return true
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    if (event.packageName == target.pkg && event.className == target.activity) return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun analyze(shot: Shot, started: Long, target: Foreground, requestStamp: Long) {
         val result = try {
             if (fixed) {
                 val w = shot.bitmap.width
@@ -258,8 +307,9 @@ class ProjectionService : Service() {
         } catch (_: LinkageError) {
             null
         }
+        val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
         main.post {
-            if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
                 shot.bitmap.recycle()
                 stopSession()
             } else if (result == null || result.bubbles.isEmpty()) {
@@ -273,6 +323,7 @@ class ProjectionService : Service() {
                     main.postDelayed({ showLauncher() }, 2500)
                 } else {
                     reading = Reading(shot, BubbleSelection(sorted))
+                    checkAfter = SystemClock.elapsedRealtime() + 600
                     showBubble()
                 }
                 if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
@@ -296,7 +347,6 @@ class ProjectionService : Service() {
                     if (selected.selection.next()) showBubble() else showLauncher()
                 }, ::showLauncher)
         }
-        checkAfter = SystemClock.elapsedRealtime() + 900
         busy = false
     }
 
@@ -304,25 +354,41 @@ class ProjectionService : Service() {
         val selected = reading ?: return
         val covered = displayedAt ?: return
         val source = frames ?: return
-        busy = true
+        val consentedTarget = foreground ?: return
+        val stamp = foregroundTime
+        checking = true
         worker.post {
+            if (stopped) return@post
             source.request { image ->
-                val signature = runCatching { image?.signature() }.getOrNull()
-                main.post {
-                    if (stopped || reading !== selected) return@post
-                    busy = false
+                val signature = runCatching {
+                    if (stopped || departedSince(consentedTarget, stamp)) {
+                        main.post { stopSession() }
+                        null
+                    } else image?.signature()
+                }.getOrNull()
+                main.post complete@{
+                    if (stopped || reading !== selected) return@complete
+                    checking = false
+                    if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                        stopSession()
+                        return@complete
+                    }
+                    // Mask both observed positions if navigation happened while a frame was arriving.
+                    val nextCovered = displayedAt ?: return@complete
+                    val ignored = covered.union(nextCovered)
                     checkAfter = SystemClock.elapsedRealtime() + 900
-                    // A tap can change the zoom position while the frame request is in flight.
-                    if (displayedAt !== covered) return@post
                     if (signature == null || signature.isBlack ||
-                        signature.changedFrom(selected.shot.signature, covered)) showLauncher()
+                        signature.changedFrom(selected.shot.signature, ignored)) showLauncher()
                 }
             }
         }
     }
 
     private fun failure(message: Int) {
-        if (stopped) return
+        if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            stopSession()
+            return
+        }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         showLauncher()
     }

@@ -1,0 +1,4 @@
+<resources>
+    <item name="fixed_mode_checkbox" type="id" />
+    <item name="diagnostic_checkbox" type="id" />
+</resources>
