@@ -1,7 +1,7 @@
 # TASK — Bubble Overlay 初期技術検証・試作
 
 起案日：2026-12-05 JST
-状態：着手待ち
+状態：試作実装中（docs/WORK_PROGRESS.md を参照）
 対象：xiaqui/bubble（独立Androidアプリ Bubble Overlay、private repo）
 基準：main の Android template 初期コミット 07e5070160bcbd38297747b34676970edfff9cf0
 

@@ -1,0 +1,4 @@
+# Bubble Overlay 作業記録
+
+- ブランチ `work/bubble-overlay-prototype`。基準main `4b292d1338be2c4f9f567c13d819ddf047aa411f`。
+- Phase 0 でテンプレートのID、minSdk、版、検証CIを整理。Phase 1から投影と小窓の検証を開始する。

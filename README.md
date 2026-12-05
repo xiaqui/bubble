@@ -1,13 +1,7 @@
-# Android template
+# Bubble Overlay
 
-Minimal Android APK foundation extracted from the working **xiaqui/wolf-chess** build configuration. No game logic, history, or LAN code.
+Android上で漫画の吹き出しを拡大する技術試作。対象はブックライブの閲覧画面。Android 6（API 23）以降を互換目標とする。
 
-- Kotlin / Android Gradle Plugin 8.5.2 / Gradle 8.7 / Java 17
-- Android compile/target SDK 35; minimum SDK 26 (Android 8)
-- GitHub Actions builds a debug APK and uploads it as an artifact.
-- If all four GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) are set, the debug APK uses the supplied signing key; otherwise it uses the standard debug key.
-- Google Drive delivery is **not yet configured**. The original wolf-chess workflow only uploaded GitHub artifacts; Drive distribution requires a separate integration.
+Java 17、Android SDK 35、Gradle 8.7 を使い、`gradle testDebugUnitTest lintDebug assembleDebug` で確認する。開発APKのIDは `com.xiaqui.bubble.debug`、正式版は `com.xiaqui.bubble`。開発APKは標準のdebug鍵を使う。
 
-Run locally with Gradle 8.7 and Android SDK 35: `gradle testDebugUnitTest assembleDebug`.
-
-Before deriving a new app, change the application ID, namespace, app label, and signing credentials. Do not commit secrets or keystores.
+[仕様](TASK.md) · [進捗](docs/WORK_PROGRESS.md)
