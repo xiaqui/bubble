@@ -19,6 +19,7 @@ import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Debug
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -255,8 +256,10 @@ class ProjectionService : Service() {
                             main.post { stopSession() }
                             return@runCatching null
                         }
+                        val arrived = SystemClock.elapsedRealtime()
                         val signature = image?.signature() ?: return@runCatching null
-                        if (signature.isBlack) null else Shot(image.toBitmap(), signature)
+                        if (signature.isBlack) null else Shot(image.toBitmap(), signature, arrived - started,
+                            SystemClock.elapsedRealtime() - arrived)
                     }.getOrNull()
                     worker.post {
                         if (stopped) shot?.bitmap?.recycle()
@@ -299,10 +302,13 @@ class ProjectionService : Service() {
             if (fixed) {
                 val w = shot.bitmap.width
                 val h = shot.bitmap.height
-                Detection(listOf(Bubble(Box(w / 3, h * 2 / 5, w * 2 / 3, h * 3 / 5))), 0)
+                Detection(listOf(Bubble(Box(w / 3, h * 2 / 5, w * 2 / 3, h * 3 / 5))))
             } else {
-                val active = detector ?: Detector(assets).also { detector = it }
-                active.detect(shot.bitmap)
+                val initStart = SystemClock.elapsedRealtime()
+                val existing = detector
+                val active = existing ?: Detector(assets).also { detector = it }
+                active.detect(shot.bitmap,
+                    if (existing == null) SystemClock.elapsedRealtime() - initStart else 0)
             }
         } catch (_: Exception) {
             null
@@ -320,12 +326,16 @@ class ProjectionService : Service() {
             return
         }
 
+        val orderStarted = SystemClock.elapsedRealtime()
         val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height, shot.bitmap::getPixel)
+        val verifyStarted = SystemClock.elapsedRealtime()
+        val orderMs = verifyStarted - orderStarted
         // Both display modes leave the overlay hidden until a fresh frame agrees with the original page.
         source.request { image ->
             val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
             val current = if (departed) null else runCatching { image?.signature() }.getOrNull()
             val samePage = shot.signature.matches(current)
+            val verifyMs = SystemClock.elapsedRealtime() - verifyStarted
             main.post {
                 if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
                     shot.bitmap.recycle()
@@ -334,24 +344,33 @@ class ProjectionService : Service() {
                     shot.bitmap.recycle()
                     showLauncher()
                 } else {
-                    showResult(shot, sorted, result.inferenceMs, started)
+                    showResult(shot, sorted, result, started, orderMs, verifyMs)
                 }
             }
         }
     }
 
-    private fun showResult(shot: Shot, sorted: List<Bubble>, inferenceMs: Long, started: Long) {
+    private fun showResult(
+        shot: Shot, sorted: List<Bubble>, result: Detection, started: Long, orderMs: Long, verifyMs: Long
+    ) {
         if (diagnostics) {
             shot.bitmap.recycle()
-            window { windows.outlines(area, sorted) }
-            main.postDelayed({ showLauncher() }, 2500)
+            window {
+                val display = windows.outlines(area, sorted)
+                val total = SystemClock.elapsedRealtime() - started
+                val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
+                display.text = getString(R.string.timing_detail, sorted.size, shot.captureMs, shot.convertMs,
+                    result.preprocessMs, result.modelInitMs, result.inferenceMs, result.maskMs, orderMs,
+                    verifyMs, total, memory / 1024)
+            }
+            main.postDelayed({ showLauncher() }, 6500)
         } else {
             reading = Reading(shot, BubbleSelection(sorted))
             checkAfter = SystemClock.elapsedRealtime() + 600
             showBubble()
+            if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
+                SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
         }
-        if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, inferenceMs,
-            SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
     }
 
     private fun showBubble() {
@@ -474,7 +493,9 @@ class ProjectionService : Service() {
 
     private data class Foreground(val pkg: String, val activity: String?)
     private data class Screen(val width: Int, val height: Int, val dpi: Int, val rotation: Int)
-    private data class Shot(val bitmap: Bitmap, val signature: PageSignature)
+    private data class Shot(
+        val bitmap: Bitmap, val signature: PageSignature, val captureMs: Long, val convertMs: Long
+    )
     private data class Reading(val shot: Shot, val selection: BubbleSelection)
 
     internal companion object {

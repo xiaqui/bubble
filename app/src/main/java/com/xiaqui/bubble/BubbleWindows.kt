@@ -16,6 +16,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
@@ -68,7 +70,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         return position
     }
 
-    fun outlines(area: Box, bubbles: List<Bubble>) {
+    fun outlines(area: Box, bubbles: List<Bubble>): TextView {
         val drawing = object : View(context) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xff00897b.toInt()
@@ -76,15 +78,33 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 strokeWidth = context.dp(4).toFloat()
             }
 
+            val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xff00897b.toInt()
+                textSize = context.dp(20).toFloat()
+                isFakeBoldText = true
+            }
+
             override fun onDraw(canvas: Canvas) {
-                for (bubble in bubbles) {
+                for ((index, bubble) in bubbles.withIndex()) {
                     val box = bubble.bounds
                     canvas.drawRect((box.left - area.left).toFloat(), (box.top - area.top).toFloat(),
                         (box.right - area.left).toFloat(), (box.bottom - area.top).toFloat(), paint)
+                    canvas.drawText((index + 1).toString(), (box.left - area.left).toFloat(),
+                        (box.top - area.top + context.dp(20)).toFloat(), label)
                 }
             }
         }
-        add(drawing, area, touchable = false)
+        val details = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xff263545.toInt())
+            setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+        }
+        val panel = FrameLayout(context).apply {
+            addView(drawing, FrameLayout.LayoutParams(-1, -1))
+            addView(details, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        }
+        add(panel, area, touchable = false)
+        return details
     }
 
     // The captured display coordinates are absolute and independent of the locale.
