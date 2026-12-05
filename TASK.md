@@ -30,6 +30,13 @@ parent: bubble.ch
 - 実機がない場合は模擬操作先で正規APIの呼出とガードを検証し、Z3TCで確認すべき操作の有無・方向・結果を報告する。BookLiveが実際に公開していると推測で断定しない。必要なら端末検収に限定した最小の能力確認を作る。ノードの全文ダンプは禁止。
 - 一度のユーザー操作に一度のページ送り要求。現行の対象・前面・世代・共有・許可・ページ再照合の安全条件を維持する。失敗時に別の操作を自動連鎖させない。第一候補が十分なら第二候補の実装を無理に追加しない。
 
+### 提供APKの静的確認（倫、2026-12-06）
+
+- 社長提供のBookLive Reader APKを端末外で読み取り専用解析。manifest実測：jp.booklive.reader、versionName 3.3.0、versionCode 100362、minSdk21、targetSdk28。SHA-256: f2a623c404c951f3d6b1e0fa76641de71787c39d9256914cf1095d283c7a5638。APKは公開repoに転載しない。
+- classes.dexの全クラス・定義メソッドを調査。独自読書ビュー（PagerSurfaceView: View、AbsViewPager: ViewGroup、PageScrollView: HorizontalScrollView、NativePageView: FrameLayout、WebPageView等）およびgoNextPage、jumpNextPage、onNextPageEvent等の内部ページ送りメソッドを確認。Android同梱サポートライブラリ側を除くDEX定義にはAccessibility系の名前を持つメソッドが見当たらず、読書ビュー独自のperformAccessibilityAction/onInitializeAccessibilityNodeInfo等の実装は確認できなかった。
+- 内部メソッドの存在は他アプリから呼べる公開Accessibility操作の証明ではない。HorizontalScrollView/WebView由来の継承操作や動的なノード公開、ネイティブ実装の可能性が残るためACTION_SCROLL_FORWARD等の可否は実機未確認。現時点ではタッチ透過を第一候補のままとする。第二候補を試す場合は実際の読書画面の操作能力と送り方向だけを確認し、安全な操作がない場合は実行しない。今回のAPKだけで全BookLiveバージョンを一般化しない。
+- APKの改変、再署名、内部メソッドの強制呼出、DRM回避は行わない。静的確認はDEXの型・メソッド表とmanifestが中心であり、端末上の実行・ネイティブコードの詳細解析は未実施。
+
 ### 音量ボタンについて
 
 - 社長報告：BookLiveは物理音量ボタンでページ送りできる。Android 6でも物理ボタンによるページ変化後の自動認識を回帰検証する。音量変更APIとキー入力は異なるため、音量変更や他アプリへの疑似キー入力をページ送り手段にしない。
