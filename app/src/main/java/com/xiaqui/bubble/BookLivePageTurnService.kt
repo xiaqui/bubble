@@ -5,9 +5,11 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.annotation.TargetApi
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityWindowInfo
 
 /** Uses window identity metadata only. It never retrieves window contents or reads nodes. */
 class BookLivePageTurnService : AccessibilityService() {
@@ -23,7 +25,7 @@ class BookLivePageTurnService : AccessibilityService() {
         val pkg = event.packageName?.toString()
         val activity = event.className?.toString()
         window = if (pkg in BOOKLIVE_PACKAGES && activity != null && event.windowId >= 0)
-            ReaderWindow(checkNotNull(pkg), activity) else null
+            ReaderWindow(checkNotNull(pkg), activity, event.windowId) else null
     }
 
     override fun onInterrupt() { window = null }
@@ -48,6 +50,22 @@ class BookLivePageTurnService : AccessibilityService() {
                 component.packageName == packageName && component.name == javaClass.name
             }
 
+    @Suppress("DEPRECATION")
+    private fun isUnobstructed(expected: ReaderWindow, area: Box, point: PageTurnPoint): Boolean {
+        val interactive = windows
+        try {
+            val bounds = Rect()
+            val surfaces = interactive.map { window ->
+                window.getBoundsInScreen(bounds)
+                ReaderSurface(window.id, Box(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    window.type == AccessibilityWindowInfo.TYPE_APPLICATION && window.isActive && window.isFocused)
+            }
+            return canTapReader(expected.windowId, area, point, surfaces)
+        } finally {
+            interactive.forEach { it.recycle() }
+        }
+    }
+
     @TargetApi(24)
     private fun dispatchPageTap(point: PageTurnPoint): Boolean {
         val path = Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }
@@ -67,10 +85,11 @@ class BookLivePageTurnService : AccessibilityService() {
             return current.takeIf { it.pkg == pkg && it.activity == activity && service.enabled() }
         }
 
-        fun send(expected: ReaderWindow, point: PageTurnPoint): Boolean {
+        fun send(expected: ReaderWindow, area: Box, point: PageTurnPoint): Boolean {
             if (Build.VERSION.SDK_INT < 24) return false
             val service = active ?: return false
-            if (readerWindow(expected.pkg, expected.activity) !== expected) return false
+            if (readerWindow(expected.pkg, expected.activity) !== expected ||
+                !service.isUnobstructed(expected, area, point)) return false
             return service.dispatchPageTap(point)
         }
     }

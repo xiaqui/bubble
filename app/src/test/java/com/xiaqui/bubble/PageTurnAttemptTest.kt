@@ -40,4 +40,16 @@ class PageTurnAttemptTest {
         assertFalse(clean.matchesForTurn(pane))
         assertFalse(clean.matchesForTurn(null))
     }
-}
+
+    @Test fun splitScreenAndAnObscuredTapPointCannotSend() {
+        val area = Box(20, 40, 640, 750)
+        val point = PageTurnPoint(82, 395)
+        val reader = ReaderSurface(4, area, true)
+        val unrelated = ReaderSurface(5, Box(60, 360, 110, 420), false)
+        assertTrue(canTapReader(4, area, point, listOf(reader, unrelated)))
+        assertFalse(canTapReader(4, area, point, listOf(unrelated, reader)))
+        assertFalse(canTapReader(4, area, point, listOf(reader.copy(bounds = Box(320, 40, 640, 750)))))
+        assertFalse(canTapReader(4, area, point, listOf(reader.copy(focusedApplication = false))))
+        assertFalse(canTapReader(9, area, point, listOf(reader)))
+        assertFalse(canTapReader(4, area, point, emptyList()))
+    }

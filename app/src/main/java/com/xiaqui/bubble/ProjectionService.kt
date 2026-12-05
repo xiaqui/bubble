@@ -490,7 +490,7 @@ class ProjectionService : Service() {
                     attempt.complete(samePage, valid) {
                         if (demoToken != null) DemoActivity.turnPage(demoToken)
                         else if (reader != null && point != null) {
-                            runCatching { BookLivePageTurnService.send(reader, point) }
+                            runCatching { BookLivePageTurnService.send(reader, area, point) }
                         }
                     }
                     // Gestures and their callbacks do not advance the recognition state.
