@@ -6,7 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -41,6 +43,12 @@ class DemoActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         comic = SampleComic(this)
+        if (Build.VERSION.SDK_INT == 23) {
+            comic.setOnClickListener {
+                revision.invalidate()
+                comic.advance()
+            }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(comic, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -62,6 +70,18 @@ class DemoActivity : Activity() {
         fun advance() {
             page = (page + 1) % 4
             invalidate()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (Build.VERSION.SDK_INT != 23) return super.onTouchEvent(event)
+            return when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> event.x in 0f..(width / 4f)
+                MotionEvent.ACTION_UP -> {
+                    if (event.x in 0f..(width / 4f)) performClick()
+                    true
+                }
+                else -> true
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
