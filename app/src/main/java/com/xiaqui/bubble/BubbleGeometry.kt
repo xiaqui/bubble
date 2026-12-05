@@ -45,14 +45,27 @@ internal fun readingOrder(bubbles: List<Bubble>): List<Bubble> {
     return ordered
 }
 
-internal fun zoomPlacement(source: Box, view: Box, footer: Int, minWidth: Int): Box {
-    val scale = minOf(1.75f, view.width.toFloat() / source.width,
-        (view.height - footer).coerceAtLeast(1).toFloat() / source.height)
-    val width = maxOf(minWidth, (source.width * scale).roundToInt()).coerceIn(1, view.width)
-    val height = (source.height * scale).roundToInt().coerceIn(1, (view.height - footer).coerceAtLeast(1)) + footer
+internal object ZoomLevels {
+    const val COUNT = 9
+    const val DEFAULT_INDEX = 3
+
+    fun index(value: Int): Int = if (value in 0 until COUNT) value else DEFAULT_INDEX
+    fun scale(value: Int): Float = 1f + index(value) * .25f
+}
+
+internal data class ZoomPlacement(val window: Box, val scale: Float)
+
+internal fun zoomPlacement(
+    source: Box, view: Box, footer: Int, minWidth: Int, requestedScale: Float = 1.75f
+): ZoomPlacement {
+    val imageAreaHeight = (view.height - footer).coerceAtLeast(1)
+    val scale = minOf(requestedScale, view.width.toFloat() / source.width,
+        imageAreaHeight.toFloat() / source.height)
+    val width = maxOf(minWidth, ceil(source.width * scale).toInt()).coerceIn(1, view.width)
+    val height = ceil(source.height * scale).toInt().coerceIn(1, imageAreaHeight) + footer
     val left = (source.centerX - width / 2).coerceIn(view.left, (view.right - width).coerceAtLeast(view.left))
     val top = (source.centerY - (height - footer) / 2).coerceIn(view.top, (view.bottom - height).coerceAtLeast(view.top))
-    return Box(left, top, left + width, top + height)
+    return ZoomPlacement(Box(left, top, left + width, top + height), scale)
 }
 
 internal class BubbleSelection(val bubbles: List<Bubble>) {

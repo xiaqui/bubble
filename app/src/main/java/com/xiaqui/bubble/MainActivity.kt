@@ -11,12 +11,17 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.Spinner
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
 internal fun Context.dp(value: Int): Int = (resources.displayMetrics.density * value + .5f).toInt()
 
@@ -28,6 +33,9 @@ internal fun Context.hasUsageAccess(): Boolean =
 class MainActivity : Activity() {
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
+    private lateinit var zoom: Spinner
+
+    private val preferences by lazy { getSharedPreferences("reading_settings", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,11 +72,38 @@ class MainActivity : Activity() {
         }
         controls.addView(fixed)
         controls.addView(diagnostic)
+        controls.addView(TextView(this).apply {
+            setText(R.string.zoom_setting)
+            labelFor = R.id.zoom_level
+            setPadding(0, dp(10), 0, 0)
+        })
+        zoom = Spinner(this).apply {
+            id = R.id.zoom_level
+            val options = List(ZoomLevels.COUNT) { index ->
+                getString(R.string.zoom_factor, String.format(Locale.ROOT, "%.2f", ZoomLevels.scale(index)))
+            }
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, options).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(zoomIndex())
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
+                    preferences.edit().putInt(ZOOM_LEVEL, ZoomLevels.index(position)).apply()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>) = Unit
+            }
+        }
+        controls.addView(zoom)
         button(R.string.start_reader) { askForProjection(READER) }
         button(R.string.start_demo) { askForProjection(DEMO) }
         button(R.string.stop) { stopService(Intent(this, ProjectionService::class.java)) }
         setContentView(ScrollView(this).apply { addView(controls) })
     }
+
+    private fun zoomIndex(): Int =
+        ZoomLevels.index(runCatching { preferences.getInt(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX) }
+            .getOrDefault(ZoomLevels.DEFAULT_INDEX))
 
     private fun askForProjection(request: Int) {
         if (!Settings.canDrawOverlays(this) || !hasUsageAccess()) {
@@ -99,6 +134,7 @@ class MainActivity : Activity() {
             .putExtra(ProjectionService.DEMO, demo)
             .putExtra(ProjectionService.FIXED, fixed.isChecked)
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
+            .putExtra(ProjectionService.ZOOM_LEVEL, ZoomLevels.index(zoom.selectedItemPosition))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         if (demo) startActivity(Intent(this, DemoActivity::class.java)) else moveTaskToBack(true)
     }
@@ -106,5 +142,6 @@ class MainActivity : Activity() {
     private companion object {
         const val READER = 1
         const val DEMO = 2
+        const val ZOOM_LEVEL = "zoom_level"
     }
 }

@@ -47,6 +47,7 @@ class ProjectionService : Service() {
     private var demo = false
     private var fixed = false
     private var diagnostics = false
+    private var zoomScale = ZoomLevels.scale(ZoomLevels.DEFAULT_INDEX)
     private var until = 0L
     private var eventStart = 0L
     private var targetVisible = false
@@ -120,6 +121,7 @@ class ProjectionService : Service() {
             demo = intent.getBooleanExtra(DEMO, false)
             fixed = intent.getBooleanExtra(FIXED, false)
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
+            zoomScale = ZoomLevels.scale(intent.getIntExtra(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX))
             if (!checkSession()) return START_NOT_STICKY
             screen = readScreen()
             area = usableArea(screen)
@@ -358,10 +360,14 @@ class ProjectionService : Service() {
             window {
                 val display = windows.outlines(area, sorted)
                 val total = SystemClock.elapsedRealtime() - started
-                val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
-                display.text = getString(R.string.timing_detail, sorted.size, shot.captureMs, shot.convertMs,
-                    result.preprocessMs, result.modelInitMs, result.inferenceMs, result.maskMs, orderMs,
-                    verifyMs, total, memory / 1024)
+                main.postDelayed({
+                    if (display.isAttachedToWindow) {
+                        val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss
+                        display.text = getString(R.string.timing_detail, sorted.size, shot.captureMs, shot.convertMs,
+                            result.preprocessMs, result.modelInitMs, result.inferenceMs, result.maskMs, orderMs,
+                            verifyMs, total, memory / 1024)
+                    }
+                }, 250)
             }
             main.postDelayed({ showLauncher() }, 6500)
         } else {
@@ -381,7 +387,7 @@ class ProjectionService : Service() {
         }
         window {
             displayedAt = windows.zoom(area, selected.shot.bitmap, selected.selection.current,
-                selected.selection.hasPrevious, {
+                selected.selection.hasPrevious, zoomScale, {
                     selected.selection.previous()
                     showBubble()
                 }, {
@@ -503,6 +509,7 @@ class ProjectionService : Service() {
         const val DEMO = "demo"
         const val FIXED = "fixed"
         const val DIAGNOSTICS = "diagnostics"
+        const val ZOOM_LEVEL = "zoom_level"
         const val STOP = "stop"
         private const val CHANNEL = "projection"
         private val BOOKLIVE_PACKAGES = setOf("jp.booklive.reader", "jp.booklive.reader2")

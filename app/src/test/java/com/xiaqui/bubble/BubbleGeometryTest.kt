@@ -53,11 +53,11 @@ class BubbleGeometryTest {
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
         val screen = Box(12, 24, 330, 480)
-        val edge = zoomPlacement(Box(280, 396, 338, 471), screen, 48, 156)
+        val edge = zoomPlacement(Box(280, 396, 338, 471), screen, 48, 156).window
         assertEquals(edge, edge.intersect(screen))
         assertEquals(156, edge.width)
         assertEquals(480, edge.bottom)
-        val wide = zoomPlacement(Box(0, 15, 350, 478), screen, 48, 156)
+        val wide = zoomPlacement(Box(0, 15, 350, 478), screen, 48, 156).window
         assertEquals(wide, wide.intersect(screen))
     }
 
@@ -97,5 +97,37 @@ class BubbleGeometryTest {
         assertFalse(original.matches(null))
         assertFalse(original.matches(black))
         assertFalse(original.matches(resized))
+    }
+
+    @Test fun supportedZoomStepsAndInvalidStoredValues() {
+        assertEquals(listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f),
+            List(ZoomLevels.COUNT, ZoomLevels::scale))
+        assertEquals(ZoomLevels.DEFAULT_INDEX, ZoomLevels.index(-1))
+        assertEquals(1.75f, ZoomLevels.scale(9))
+    }
+
+    @Test fun footerWidthDoesNotIncreaseImageScale() {
+        val area = Box(0, 24, 400, 580)
+        val narrow = Box(175, 180, 215, 250)
+        for (scale in listOf(1f, 1.75f, 2.25f, 3f)) {
+            val result = zoomPlacement(narrow, area, 48, 156, scale)
+            assertEquals(scale, result.scale)
+            assertEquals(156, result.window.width)
+            assertEquals(result.window, result.window.intersect(area))
+        }
+    }
+
+    @Test fun fitsLargePortraitAndLandscapeBubblesWithoutChangingAspectRatio() {
+        val portrait = Box(0, 24, 300, 620)
+        val landscape = Box(24, 0, 620, 300)
+        val tall = Box(235, 260, 309, 600)
+        val wide = Box(240, 210, 640, 290)
+        for ((area, bubble) in listOf(portrait to tall, landscape to wide)) {
+            val result = zoomPlacement(bubble, area, 48, 156, 3f)
+            assertTrue(result.scale < 3f)
+            assertTrue(bubble.width * result.scale <= result.window.width + .01f)
+            assertTrue(bubble.height * result.scale <= result.window.height - 48 + .01f)
+            assertEquals(result.window, result.window.intersect(area))
+        }
     }
 }

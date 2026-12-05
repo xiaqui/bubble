@@ -3,7 +3,7 @@
 repo: xiaqui/bubble
 parent: bubble.ch
 起案日：2026-12-05 JST
-状態：着手可（現行タスクは本書のみ）
+状態：0.2.0 試作をPR #2で検証中（現行タスクは本書のみ）
 基準：0.1.0 実機検収合格・PR #1 merge済み。起案時の製品merge SHA 0d933183e067203c08c816a1357e5745b73f4c6d。着手時は最新mainを使用する。
 対象：Public repo、独立Androidアプリ Bubble Overlay
 
