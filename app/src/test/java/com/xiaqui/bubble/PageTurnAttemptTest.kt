@@ -53,3 +53,4 @@ class PageTurnAttemptTest {
         assertFalse(canTapReader(9, area, point, listOf(reader)))
         assertFalse(canTapReader(4, area, point, emptyList()))
     }
+}
