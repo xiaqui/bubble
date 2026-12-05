@@ -47,6 +47,8 @@ class ProjectionService : Service() {
     private var demo = false
     private var fixed = false
     private var diagnostics = false
+    private var bookTurn = false
+    private var confirmedReader: ReaderWindow? = null
     private var zoomScale = ZoomLevels.scale(ZoomLevels.DEFAULT_INDEX)
     private var until = 0L
     private var eventStart = 0L
@@ -124,6 +126,8 @@ class ProjectionService : Service() {
             demo = intent.getBooleanExtra(DEMO, false)
             fixed = intent.getBooleanExtra(FIXED, false)
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
+            bookTurn = Build.VERSION.SDK_INT >= 24 && !demo && !fixed && !diagnostics &&
+                intent.getBooleanExtra(BOOK_TURN, false)
             zoomScale = ZoomLevels.scale(intent.getIntExtra(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX))
             if (!checkSession()) return START_NOT_STICKY
             screen = readScreen()
@@ -244,6 +248,11 @@ class ProjectionService : Service() {
             return
         }
         val source = frames ?: return
+        if (!automatic && bookTurn) {
+            val target = checkNotNull(foreground)
+            // A manual zoom with the opt-in checked confirms the current reading window.
+            confirmedReader = bookWindow(target)
+        }
         val started = SystemClock.elapsedRealtime()
         busy = true
         checking = false
@@ -428,7 +437,7 @@ class ProjectionService : Service() {
                 }, {
                     if (reading === selected && !busy) {
                         if (selected.selection.next()) showBubble()
-                        else if (demo && !fixed && !diagnostics) turnDemoPage(selected)
+                        else if (!fixed && !diagnostics) turnPage(selected)
                         else showLauncher()
                     }
                 }, { showLauncher() })
@@ -436,20 +445,27 @@ class ProjectionService : Service() {
         busy = false
     }
 
-    private fun turnDemoPage(selected: Reading) {
+    private fun bookWindow(target: Foreground): ReaderWindow? =
+        runCatching { BookLivePageTurnService.readerWindow(target.pkg, target.activity) }.getOrNull()
+
+    private fun turnPage(selected: Reading) {
         if (!checkSession() || !stillAtTarget(refreshForeground())) {
             stopSession()
             return
         }
-        val token = DemoActivity.currentPageToken()
-        if (token == null) {
+        val target = checkNotNull(foreground)
+        val demoToken = if (demo) DemoActivity.currentPageToken() else null
+        val reader = confirmedReader?.takeIf { bookTurn && bookWindow(target) === it }
+        val point = if (reader == null) null else bookTapPoint()
+        if (demoToken == null && (reader == null || point == null)) {
             showLauncher()
             return
         }
+
         val source = frames ?: return
-        val target = checkNotNull(foreground)
         val stamp = foregroundTime
         val generation = ++windowGeneration
+        val attempt = PageTurnAttempt()
         busy = true
         checking = false
         reading = null
@@ -461,16 +477,34 @@ class ProjectionService : Service() {
                     if (canReadFrame(target, stamp)) image?.signature() else null
                 }.getOrNull()
                 main.post {
-                    if (!stopped && generation == windowGeneration &&
-                        checkSession() && stillAtTarget(refreshForeground())) {
-                        if (selected.shot.signature.matches(current)) DemoActivity.turnPage(token)
-                        showLauncher()
-                    } else if (!stopped && generation == windowGeneration) {
+                    if (stopped || generation != windowGeneration) return@post
+                    if (!checkSession() || !stillAtTarget(refreshForeground())) {
                         stopSession()
+                        return@post
                     }
+                    val valid = foreground == target && foregroundTime == stamp &&
+                        (demoToken != null || reader != null && bookWindow(target) === reader &&
+                            point == bookTapPoint())
+                    val samePage = if (demoToken != null) selected.shot.signature.matches(current)
+                        else selected.shot.signature.matchesForTurn(current)
+                    attempt.complete(samePage, valid) {
+                        if (demoToken != null) DemoActivity.turnPage(demoToken)
+                        else if (reader != null && point != null) {
+                            runCatching { BookLivePageTurnService.send(reader, point) }
+                        }
+                    }
+                    // Gestures and their callbacks do not advance the recognition state.
+                    showLauncher()
                 }
             }
         }, 120)
+    }
+
+    private fun bookTapPoint(): PageTurnPoint? {
+        val systemLeft = if (Build.VERSION.SDK_INT >= 30) {
+            manager.maximumWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemGestures()).left
+        } else 0
+        return pageTurnPoint(area, maxOf(dp(24), systemLeft - area.left + 1))
     }
 
     private fun checkPage() {
@@ -596,9 +630,9 @@ class ProjectionService : Service() {
         const val DIAGNOSTICS = "diagnostics"
         const val ZOOM_LEVEL = "zoom_level"
         const val STOP = "stop"
+        const val BOOK_TURN = "book_turn"
         private const val PAGE_POLL_MS = 900L
         private const val PAGE_SETTLE_MS = 200L
         private const val CHANNEL = "projection"
-        private val BOOKLIVE_PACKAGES = setOf("jp.booklive.reader", "jp.booklive.reader2")
     }
 }
