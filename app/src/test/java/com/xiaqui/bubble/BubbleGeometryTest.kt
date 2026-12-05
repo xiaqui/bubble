@@ -190,4 +190,16 @@ class BubbleGeometryTest {
         assertEquals(592f, placement.image.bottom, .001f)
         assertEquals(placement.window, placement.window.intersect(screen))
     }
+
+    @Test fun roundingAFullWidthOrHeightFitKeepsTheWindowInsideTheViewport() {
+        val wide = Box(0, 0, 400, 600)
+        val horizontal = zoomPlacement(Box(100, 200, 249, 230), wide, 48, 156, 3f)
+        assertEquals(400f, horizontal.image.right, 0f)
+        assertEquals(horizontal.window, horizontal.window.intersect(wide))
+
+        val tall = Box(35, 27, 600, 475)
+        val vertical = zoomPlacement(Box(180, 180, 210, 329), tall, 48, 156, 3f)
+        assertEquals(427f, vertical.image.bottom, 0f)
+        assertEquals(vertical.window, vertical.window.intersect(tall))
+    }
 }
