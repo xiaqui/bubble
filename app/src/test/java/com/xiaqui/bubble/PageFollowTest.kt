@@ -55,4 +55,25 @@ class PageFollowTest {
         assertFalse(follow.changed(overlay, covered))
         assertTrue(follow.changed(pageB, covered))
     }
+
+    @Test fun aStableLookingIntermediateFrameCannotRestartTheSubmittedPage() {
+        val follow = PageFollow()
+        val candidate = frame(0xffc6c6c6.toInt())
+        val current = frame(0xffd7d7d7.toInt())
+        follow.submitted(pageA)
+        assertTrue(follow.changed(candidate))
+        assertTrue(candidate.matches(current))
+        assertFalse(follow.ready(candidate, current))
+    }
+
+    @Test fun demoTurnCanBeConsumedOnlyOnceAndNeverAfterManualTurnOrReentry() {
+        val demo = DemoPageRevision()
+        val first = demo.token
+        assertTrue(demo.consume(first))
+        assertFalse(demo.consume(first))
+        val pending = demo.token
+        demo.invalidate()
+        assertFalse(demo.consume(pending))
+        assertFalse(DemoPageRevision().consume(demo.token))
+    }
 }

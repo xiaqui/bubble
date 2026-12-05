@@ -440,6 +440,11 @@ class ProjectionService : Service() {
             stopSession()
             return
         }
+        val token = DemoActivity.currentPageToken()
+        if (token == null) {
+            showLauncher()
+            return
+        }
         val source = frames ?: return
         val target = checkNotNull(foreground)
         val stamp = foregroundTime
@@ -457,7 +462,7 @@ class ProjectionService : Service() {
                 main.post {
                     if (!stopped && generation == windowGeneration &&
                         checkSession() && stillAtTarget(refreshForeground())) {
-                        if (selected.shot.signature.matches(current)) DemoActivity.turnPage()
+                        if (selected.shot.signature.matches(current)) DemoActivity.turnPage(token)
                         showLauncher()
                     } else if (!stopped && generation == windowGeneration) {
                         stopSession()

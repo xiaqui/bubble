@@ -14,5 +14,5 @@ internal class PageFollow {
         current != null && !current.isBlack && submitted?.matches(current, covered) == false
 
     fun ready(candidate: PageSignature, current: PageSignature?): Boolean =
-        changed(candidate) && candidate.matches(current)
+        changed(candidate) && candidate.matches(current) && changed(current)
 }

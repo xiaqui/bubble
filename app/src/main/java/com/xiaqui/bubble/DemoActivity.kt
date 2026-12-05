@@ -13,9 +13,11 @@ import android.widget.LinearLayout
 
 class DemoActivity : Activity() {
     private lateinit var comic: SampleComic
+    private val revision = DemoPageRevision()
 
     override fun onResume() {
         super.onResume()
+        revision.invalidate()
         activeDemo = this
     }
 
@@ -27,9 +29,12 @@ class DemoActivity : Activity() {
     internal companion object {
         private var activeDemo: DemoActivity? = null
 
-        // Main-thread action on our own resumed activity.
-        fun turnPage() {
-            activeDemo?.comic?.advance()
+        // The revision changes on manual turns, automatic turns, and re-entry.
+        fun currentPageToken(): Any? = activeDemo?.revision?.token
+
+        fun turnPage(expected: Any) {
+            val activity = activeDemo ?: return
+            if (activity.revision.consume(expected)) activity.comic.advance()
         }
     }
 
@@ -41,7 +46,10 @@ class DemoActivity : Activity() {
             addView(comic, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(Button(this@DemoActivity).apply {
                 setText(R.string.demo_next)
-                setOnClickListener { comic.advance() }
+                setOnClickListener {
+                    revision.invalidate()
+                    comic.advance()
+                }
             })
         })
     }
