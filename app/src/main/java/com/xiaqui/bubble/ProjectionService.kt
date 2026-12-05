@@ -320,6 +320,7 @@ class ProjectionService : Service() {
             return
         }
 
+        val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height, shot.bitmap::getPixel)
         // Both display modes leave the overlay hidden until a fresh frame agrees with the original page.
         source.request { image ->
             val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
@@ -333,14 +334,13 @@ class ProjectionService : Service() {
                     shot.bitmap.recycle()
                     showLauncher()
                 } else {
-                    showResult(shot, result, started)
+                    showResult(shot, sorted, result.inferenceMs, started)
                 }
             }
         }
     }
 
-    private fun showResult(shot: Shot, result: Detection, started: Long) {
-        val sorted = readingOrder(result.bubbles)
+    private fun showResult(shot: Shot, sorted: List<Bubble>, inferenceMs: Long, started: Long) {
         if (diagnostics) {
             shot.bitmap.recycle()
             window { windows.outlines(area, sorted) }
@@ -350,7 +350,7 @@ class ProjectionService : Service() {
             checkAfter = SystemClock.elapsedRealtime() + 600
             showBubble()
         }
-        if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
+        if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, inferenceMs,
             SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
     }
 
