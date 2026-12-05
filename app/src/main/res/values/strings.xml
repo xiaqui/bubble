@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Bubble Overlay</string>
+    <string name="intro">ブックライブで吹き出しを拡大します。開始後は対象アプリを全画面で開き、画面端の「拡大」を押してください。画面の画像は端末のメモリ内で処理します。</string>
+    <string name="overlay_access">重ねて表示の許可を開く</string>
+    <string name="usage_access">使用状況へのアクセスを開く</string>
+    <string name="start_reader">ブックライブで開始</string>
+    <string name="start_demo">模擬ページで開始</string>
+    <string name="stop">停止</string>
+    <string name="capture_denied">画面共有が許可されませんでした</string>
+    <string name="grant_access">先に重ねて表示と使用状況へのアクセスを許可してください</string>
+    <string name="diagnostics">検出枠を表示</string>
+    <string name="fixed_mode">中央の固定領域で投影を確認</string>
+    <string name="projection_active">画面共有中</string>
+    <string name="projection_waiting">対象画面を開いてください</string>
+    <string name="zoom">拡大</string>
+    <string name="next">次へ</string>
+    <string name="previous">前へ</string>
+    <string name="close_zoom">解除</string>
+    <string name="capture_failed">画面を取得できません。共有・画面保護・回転を確認してください</string>
+    <string name="restart_rotation">画面サイズが変わりました。Bubble Overlayから再開してください</string>
+    <string name="no_bubbles">吹き出しを検出できませんでした</string>
+    <string name="detector_failed">吹き出し認識を開始できませんでした。固定領域モードで投影を確認できます</string>
+    <string name="timing">検出 %1$d件 ・ 推論 %2$d ms ・ 表示 %3$d ms</string>
+    <string name="demo_next">模擬ページを送る</string>
+</resources>
