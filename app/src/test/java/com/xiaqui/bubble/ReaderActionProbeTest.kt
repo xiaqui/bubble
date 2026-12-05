@@ -31,6 +31,16 @@ class ReaderActionProbeTest {
         assertFalse(isProbeWindowClear(1, area, listOf(reader.copy(bounds = Box(0, 0, 240, 800)))))
     }
 
+    @Test fun emptyOrMultipleNodesNeverSelectAnOperation() {
+        val selection = ReaderActionSelection()
+        val candidate = ReaderActionCandidate(view, area, left)
+        assertNull(selection.unique)
+        assertTrue(selection.add(candidate))
+        assertEquals(candidate, selection.unique)
+        assertFalse(selection.add(candidate))
+        assertNull(selection.unique)
+    }
+
     @Test fun explicitTrialCallsTheSelectedOperationOnlyOnceEvenOnRejection() {
         val target = ReaderWindow(pkg, "Reader", 1)
         val page = signature(0xffeeeeee.toInt())

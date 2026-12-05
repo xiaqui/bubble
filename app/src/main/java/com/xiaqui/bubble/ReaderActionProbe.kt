@@ -10,6 +10,22 @@ internal data class ReaderActionCandidate(
 
 internal data class ReaderActionProbeResult(val knownWindow: Boolean, val candidate: ReaderActionCandidate? = null)
 
+internal class ReaderActionSelection {
+    private var first: ReaderActionCandidate? = null
+    private var ambiguous = false
+
+    val unique: ReaderActionCandidate? get() = first.takeUnless { ambiguous }
+
+    fun add(candidate: ReaderActionCandidate): Boolean {
+        if (first != null) {
+            ambiguous = true
+            return false
+        }
+        first = candidate
+        return true
+    }
+}
+
 /** Inspect only reader view types identified in the BookLive 3.3.0 APK. */
 internal fun readerActionCandidate(
     pkg: String, className: String?, bounds: Box, area: Box, directions: Set<ReaderDirection>

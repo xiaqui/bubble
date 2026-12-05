@@ -513,12 +513,12 @@ class ProjectionService : Service() {
             showLauncher(R.string.probe_unknown)
             return
         }
-        withProbePage(target) { page ->
+        withProbePage(target) { page, stillCurrent ->
             val valid = page != null && !page.isBlack && probeWindow(foreground) === reader
             val result = if (valid) runCatching { BookLivePageTurnService.probe(reader, area) }.getOrNull()
                 else null
             val candidate = result?.candidate
-            if (page != null && candidate != null) {
+            if (page != null && candidate != null && stillCurrent()) {
                 showProbeTrial(ReaderActionTrial(reader, page, candidate))
             } else {
                 showLauncher(if (result?.knownWindow == true) R.string.probe_none else R.string.probe_unknown)
@@ -555,10 +555,10 @@ class ProjectionService : Service() {
             return
         }
         probeTrial = null
-        withProbePage(target) { page ->
+        withProbePage(target) { page, stillCurrent ->
             val accepted = trial.run(page, probeWindow(foreground), direction) { candidate, chosenDirection ->
                 runCatching {
-                    BookLivePageTurnService.runProbe(trial.reader, area, candidate, chosenDirection)
+                    BookLivePageTurnService.runProbe(trial.reader, area, candidate, chosenDirection, stillCurrent)
                 }.getOrNull()
             }
             val message = when (accepted) {
@@ -570,7 +570,7 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun withProbePage(target: Foreground, consume: (PageSignature?) -> Unit) {
+    private fun withProbePage(target: Foreground, consume: (PageSignature?, () -> Boolean) -> Unit) {
         val source = frames ?: return
         val stamp = foregroundTime
         val generation = ++windowGeneration
@@ -592,7 +592,10 @@ class ProjectionService : Service() {
                         return@post
                     }
                     if (foreground != target || foregroundTime != stamp) showLauncher(R.string.probe_stale)
-                    else consume(signature)
+                    else consume(signature) {
+                        generation == windowGeneration && checkSession() &&
+                            refreshForeground() == target && foregroundTime == stamp
+                    }
                 }
             }
         }, 120)

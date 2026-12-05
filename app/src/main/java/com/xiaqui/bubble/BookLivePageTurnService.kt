@@ -7,6 +7,7 @@ import android.annotation.TargetApi
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -67,26 +68,43 @@ class BookLivePageTurnService : AccessibilityService() {
         }
     }
 
+    private fun probeWindowIsClear(expected: ReaderWindow, area: Box, interactive: List<AccessibilityWindowInfo>): Boolean {
+        val rect = Rect()
+        val surfaces = interactive.map { window ->
+            window.getBoundsInScreen(rect)
+            ReaderSurface(window.id, Box(rect.left, rect.top, rect.right, rect.bottom),
+                window.type == AccessibilityWindowInfo.TYPE_APPLICATION && window.isActive && window.isFocused)
+        }
+        return isProbeWindowClear(expected.windowId, area, surfaces)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun probeWindowIsClear(expected: ReaderWindow, area: Box): Boolean {
+        val interactive = windows
+        return try {
+            probeWindowIsClear(expected, area, interactive)
+        } finally {
+            interactive.forEach { it.recycle() }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun inspectProbe(
         expected: ReaderWindow, area: Box, use: (ReaderActionCandidate, AccessibilityNodeInfo) -> Unit
     ): Boolean {
         if (probeWindow(expected.pkg, expected.activity) !== expected) return false
+        val endedBy = SystemClock.elapsedRealtime() + 500
         val interactive = windows
         try {
+            if (!probeWindowIsClear(expected, area, interactive)) return false
             val rect = Rect()
-            val surfaces = interactive.map { window ->
-                window.getBoundsInScreen(rect)
-                ReaderSurface(window.id, Box(rect.left, rect.top, rect.right, rect.bottom),
-                    window.type == AccessibilityWindowInfo.TYPE_APPLICATION && window.isActive && window.isFocused)
-            }
-            if (!isProbeWindowClear(expected.windowId, area, surfaces)) return false
             val root = interactive.first { it.id == expected.windowId }.root ?: return false
             var remaining = 256
-            var found: ReaderActionCandidate? = null
+            val selection = ReaderActionSelection()
             var source: AccessibilityNodeInfo? = null
             fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
-                if (--remaining < 0 || depth > 32 || node.windowId != expected.windowId ||
+                if (--remaining < 0 || depth > 32 || SystemClock.elapsedRealtime() > endedBy ||
+                    node.windowId != expected.windowId ||
                     node.packageName?.toString() != expected.pkg) return false
                 if (!node.isVisibleToUser) return true
                 if (node.isEnabled) {
@@ -97,8 +115,7 @@ class BookLivePageTurnService : AccessibilityService() {
                     val candidate = readerActionCandidate(expected.pkg, node.className?.toString(),
                         Box(rect.left, rect.top, rect.right, rect.bottom), area, directions)
                     if (candidate != null) {
-                        if (source != null) return false
-                        found = candidate
+                        if (!selection.add(candidate)) return false
                         source = AccessibilityNodeInfo.obtain(node)
                     }
                 }
@@ -113,8 +130,8 @@ class BookLivePageTurnService : AccessibilityService() {
                 return true
             }
             try {
-                if (!visit(root, 0)) return true
-                val candidate = found
+                if (!visit(root, 0) || SystemClock.elapsedRealtime() > endedBy) return true
+                val candidate = selection.unique
                 val node = source
                 if (candidate != null && node != null) use(candidate, node)
                 return true
@@ -166,13 +183,15 @@ class BookLivePageTurnService : AccessibilityService() {
         }
 
         fun runProbe(
-            expected: ReaderWindow, area: Box, inspected: ReaderActionCandidate, direction: ReaderDirection
+            expected: ReaderWindow, area: Box, inspected: ReaderActionCandidate, direction: ReaderDirection,
+            stillCurrent: () -> Boolean
         ): Boolean? {
             val service = active ?: return null
             var accepted: Boolean? = null
             service.inspectProbe(expected, area) { candidate, node ->
                 if (inspected == candidate && direction in candidate.directions &&
-                    probeWindow(expected.pkg, expected.activity) === expected) {
+                    service.probeWindowIsClear(expected, area) &&
+                    probeWindow(expected.pkg, expected.activity) === expected && stillCurrent()) {
                     accepted = node.performAction(service.run { direction.actionId() })
                 }
             }
