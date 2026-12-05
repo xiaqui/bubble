@@ -264,7 +264,7 @@ class ProjectionService : Service() {
                         else if (runCatching { departedSince(consentedTarget, foregroundAtRequest) }.getOrDefault(true)) {
                             shot.bitmap.recycle()
                             main.post { stopSession() }
-                        } else analyze(shot, started, consentedTarget, foregroundAtRequest)
+                        } else analyze(shot, source, started, consentedTarget, foregroundAtRequest)
                     }
                 }
             }
@@ -292,7 +292,9 @@ class ProjectionService : Service() {
         return false
     }
 
-    private fun analyze(shot: Shot, started: Long, target: Foreground, requestStamp: Long) {
+    private fun analyze(
+        shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long
+    ) {
         val result = try {
             if (fixed) {
                 val w = shot.bitmap.width
@@ -307,29 +309,49 @@ class ProjectionService : Service() {
         } catch (_: LinkageError) {
             null
         }
-        val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
-        main.post {
-            if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
-                shot.bitmap.recycle()
-                stopSession()
-            } else if (result == null || result.bubbles.isEmpty()) {
-                shot.bitmap.recycle()
-                failure(if (result == null) R.string.detector_failed else R.string.no_bubbles)
-            } else {
-                val sorted = readingOrder(result.bubbles)
-                if (diagnostics) {
+        if (stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)) {
+            shot.bitmap.recycle()
+            main.post { stopSession() }
+            return
+        }
+        if (result == null || result.bubbles.isEmpty()) {
+            shot.bitmap.recycle()
+            main.post { failure(if (result == null) R.string.detector_failed else R.string.no_bubbles) }
+            return
+        }
+
+        // Both display modes leave the overlay hidden until a fresh frame agrees with the original page.
+        source.request { image ->
+            val departed = stopped || runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
+            val current = if (departed) null else runCatching { image?.signature() }.getOrNull()
+            val samePage = shot.signature.matches(current)
+            main.post {
+                if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
                     shot.bitmap.recycle()
-                    window { windows.outlines(area, sorted) }
-                    main.postDelayed({ showLauncher() }, 2500)
+                    stopSession()
+                } else if (!samePage) {
+                    shot.bitmap.recycle()
+                    showLauncher()
                 } else {
-                    reading = Reading(shot, BubbleSelection(sorted))
-                    checkAfter = SystemClock.elapsedRealtime() + 600
-                    showBubble()
+                    showResult(shot, result, started)
                 }
-                if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
-                    SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun showResult(shot: Shot, result: Detection, started: Long) {
+        val sorted = readingOrder(result.bubbles)
+        if (diagnostics) {
+            shot.bitmap.recycle()
+            window { windows.outlines(area, sorted) }
+            main.postDelayed({ showLauncher() }, 2500)
+        } else {
+            reading = Reading(shot, BubbleSelection(sorted))
+            checkAfter = SystemClock.elapsedRealtime() + 600
+            showBubble()
+        }
+        if (!stopped) Toast.makeText(this, getString(R.string.timing, sorted.size, result.inferenceMs,
+            SystemClock.elapsedRealtime() - started), Toast.LENGTH_SHORT).show()
     }
 
     private fun showBubble() {
@@ -377,8 +399,7 @@ class ProjectionService : Service() {
                     val nextCovered = displayedAt ?: return@complete
                     val ignored = covered.union(nextCovered)
                     checkAfter = SystemClock.elapsedRealtime() + 900
-                    if (signature == null || signature.isBlack ||
-                        signature.changedFrom(selected.shot.signature, ignored)) showLauncher()
+                    if (!selected.shot.signature.matches(signature, ignored)) showLauncher()
                 }
             }
         }

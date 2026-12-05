@@ -90,14 +90,17 @@ internal class PageSignature private constructor(
 ) {
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
-    fun changedFrom(previous: PageSignature, covered: Box): Boolean {
+    fun matches(current: PageSignature?, covered: Box? = null): Boolean =
+        current != null && !current.isBlack && !current.changedFrom(this, covered)
+
+    private fun changedFrom(previous: PageSignature, covered: Box?): Boolean {
         if (width != previous.width || height != previous.height) return true
         var compared = 0
         var changed = 0
         for (index in samples.indices) {
             val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
             val y = coordinate(index / COLUMNS, height, ROWS, 8)
-            if (covered.contains(x, y)) continue
+            if (covered?.contains(x, y) == true) continue
             compared++
             if (abs(samples[index] - previous.samples[index]) >= 30) changed++
         }

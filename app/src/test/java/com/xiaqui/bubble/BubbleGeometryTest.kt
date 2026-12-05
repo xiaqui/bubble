@@ -69,9 +69,33 @@ class BubbleGeometryTest {
         }
         val other = PageSignature.sample(200, 300) { _, _ -> 0xff777777.toInt() }
         val black = PageSignature.sample(200, 300) { _, _ -> 0xff000000.toInt() }
-        assertFalse(overlay.changedFrom(original, covered))
-        assertTrue(other.changedFrom(original, covered))
+        assertTrue(original.matches(overlay, covered))
+        assertFalse(original.matches(other, covered))
         assertTrue(black.isBlack)
         assertFalse(original.isBlack)
+    }
+
+    @Test fun preDisplayRecheckAcceptsSamePageAndRejectsAPageTurn() {
+        val original = PageSignature.sample(200, 300) { x, y ->
+            if (x < 100 && y < 150) 0xff444444.toInt() else 0xffeeeeee.toInt()
+        }
+        val afterTurn = PageSignature.sample(200, 300) { x, y ->
+            if (x < 100 && y < 150) 0xffbbbbbb.toInt() else 0xffeeeeee.toInt()
+        }
+        val same = PageSignature.sample(200, 300) { x, y ->
+            if (x < 100 && y < 150) 0xff444444.toInt() else 0xffeeeeee.toInt()
+        }
+        assertTrue(original.matches(same))
+        assertFalse(original.matches(afterTurn))
+        assertTrue(original.matches(afterTurn, Box(0, 0, 100, 150)))
+    }
+
+    @Test fun preDisplayRecheckRejectsMissingBlackAndResizedFrames() {
+        val original = PageSignature.sample(200, 300) { _, _ -> -1 }
+        val black = PageSignature.sample(200, 300) { _, _ -> 0xff000000.toInt() }
+        val resized = PageSignature.sample(300, 200) { _, _ -> -1 }
+        assertFalse(original.matches(null))
+        assertFalse(original.matches(black))
+        assertFalse(original.matches(resized))
     }
 }
