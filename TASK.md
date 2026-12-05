@@ -2,7 +2,7 @@
 
 repo: xiaqui/bubble
 parent: bubble.ch
-状態：着手可。第1〜5節が現行タスク。第6節は後続覚書。
+状態：0.3.2のAPI23試作を作業ブランチで検証中。第1〜5節が現行タスク。第6節は後続覚書。
 基準：0.3.1 / code 6、PR #5、Z3TCの左側案内タップ成功・まじおk・merge済み（57aa91223acc084f07d6ad500e59f795858c9ad8）。
 対象：Public repo xiaqui/bubble。着手時の最新mainを使う。
 

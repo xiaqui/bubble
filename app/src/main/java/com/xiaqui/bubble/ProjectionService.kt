@@ -48,6 +48,8 @@ class ProjectionService : Service() {
     private var fixed = false
     private var diagnostics = false
     private var bookTurn = false
+    private var readerProbe = false
+    private var probeTrial: ReaderActionTrial? = null
     private var confirmedReader: ReaderWindow? = null
     private var legacyReader: Foreground? = null
     private var legacyReaderTime = 0L
@@ -98,6 +100,8 @@ class ProjectionService : Service() {
                     displayedGuide = null
                     window { windows.clearPageGuide() }
                 }
+                val trial = probeTrial
+                if (trial != null && probeWindow(front) !== trial.reader) showLauncher(R.string.probe_unknown)
                 if (!stopped && !busy && !checking && pageFollow.observes(fixed && reading != null) &&
                     SystemClock.elapsedRealtime() >= checkAfter) {
                     checkPage()
@@ -138,6 +142,8 @@ class ProjectionService : Service() {
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
             bookTurn = Build.VERSION.SDK_INT >= 24 && !demo && !fixed && !diagnostics &&
                 intent.getBooleanExtra(BOOK_TURN, false)
+            readerProbe = Build.VERSION.SDK_INT == 23 && !demo && !fixed && !diagnostics &&
+                intent.getBooleanExtra(READER_PROBE, false)
             zoomScale = ZoomLevels.scale(intent.getIntExtra(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX))
             if (!checkSession()) return START_NOT_STICKY
             screen = readScreen()
@@ -244,12 +250,14 @@ class ProjectionService : Service() {
     private fun showLauncher(message: Int? = null) {
         if (stopped) return
         reading = null
+        probeTrial = null
         displayedGuide = null
         windowGeneration++
         busy = false
         checking = false
         checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-        window { displayedAt = windows.launcher(area, message) { capture() } }
+        val probe = if (readerProbe) ::inspectReaderAction else null
+        window { displayedAt = windows.launcher(area, message, probe) { capture() } }
     }
 
     private fun capture(automatic: Boolean = false) {
@@ -259,6 +267,7 @@ class ProjectionService : Service() {
             return
         }
         val source = frames ?: return
+        probeTrial = null
         if (!automatic && bookTurn) {
             val target = checkNotNull(foreground)
             // A manual zoom with the opt-in checked confirms the current reading window.
@@ -487,6 +496,108 @@ class ProjectionService : Service() {
         return (screen.width - appMetrics.widthPixels).coerceAtLeast(0) + dp(12)
     }
 
+    private fun probeWindow(target: Foreground?): ReaderWindow? {
+        if (!readerProbe || target == null) return null
+        return runCatching { BookLivePageTurnService.probeWindow(target.pkg, target.activity) }.getOrNull()
+    }
+
+    private fun inspectReaderAction() {
+        if (!readerProbe || busy || !checkSession()) return
+        val target = refreshForeground()
+        if (!stillAtTarget(target)) {
+            stopSession()
+            return
+        }
+        val reader = probeWindow(target)
+        if (target == null || reader == null) {
+            showLauncher(R.string.probe_unknown)
+            return
+        }
+        withProbePage(target) { page ->
+            val valid = page != null && !page.isBlack && probeWindow(foreground) === reader
+            val result = if (valid) runCatching { BookLivePageTurnService.probe(reader, area) }.getOrNull()
+                else null
+            val candidate = result?.candidate
+            if (page != null && candidate != null) {
+                showProbeTrial(ReaderActionTrial(reader, page, candidate))
+            } else {
+                showLauncher(if (result?.knownWindow == true) R.string.probe_none else R.string.probe_unknown)
+            }
+        }
+    }
+
+    private fun showProbeTrial(trial: ReaderActionTrial) {
+        probeTrial = trial
+        busy = false
+        checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
+        val cancel = { if (probeTrial === trial) showLauncher() }
+        val actions = trial.candidate.directions.map { direction ->
+            val label = when (direction) {
+                ReaderDirection.LEFT -> R.string.probe_try_left
+                ReaderDirection.RIGHT -> R.string.probe_try_right
+            }
+            label to { runReaderAction(trial, direction) }
+        } + (R.string.probe_cancel to cancel)
+        window {
+            displayedAt = windows.readerControls(area, R.string.probe_one_candidate, actions, cancel)
+        }
+    }
+
+    private fun runReaderAction(trial: ReaderActionTrial, direction: ReaderDirection) {
+        if (probeTrial !== trial || busy || !checkSession()) return
+        val target = refreshForeground()
+        if (!stillAtTarget(target)) {
+            stopSession()
+            return
+        }
+        if (target == null || probeWindow(target) !== trial.reader) {
+            showLauncher(R.string.probe_stale)
+            return
+        }
+        probeTrial = null
+        withProbePage(target) { page ->
+            val accepted = trial.run(page, probeWindow(foreground), direction) { candidate, chosenDirection ->
+                runCatching {
+                    BookLivePageTurnService.runProbe(trial.reader, area, candidate, chosenDirection)
+                }.getOrNull()
+            }
+            val message = when (accepted) {
+                true -> R.string.probe_accepted
+                false -> R.string.probe_rejected
+                null -> R.string.probe_stale
+            }
+            showLauncher(message)
+        }
+    }
+
+    private fun withProbePage(target: Foreground, consume: (PageSignature?) -> Unit) {
+        val source = frames ?: return
+        val stamp = foregroundTime
+        val generation = ++windowGeneration
+        busy = true
+        checking = false
+        displayedAt = null
+        displayedGuide = null
+        window { windows.clear() }
+        worker.postDelayed({
+            if (!canReadFrame(target, stamp)) return@postDelayed
+            source.request { image ->
+                val signature = runCatching {
+                    if (canReadFrame(target, stamp)) image?.signature() else null
+                }.getOrNull()
+                main.post {
+                    if (stopped || generation != windowGeneration || !checkSession()) return@post
+                    if (!stillAtTarget(refreshForeground())) {
+                        stopSession()
+                        return@post
+                    }
+                    if (foreground != target || foregroundTime != stamp) showLauncher(R.string.probe_stale)
+                    else consume(signature)
+                }
+            }
+        }, 120)
+    }
+
     private fun bookWindow(target: Foreground): ReaderWindow? =
         runCatching { BookLivePageTurnService.readerWindow(target.pkg, target.activity) }.getOrNull()
 
@@ -677,6 +788,7 @@ class ProjectionService : Service() {
         const val ZOOM_LEVEL = "zoom_level"
         const val STOP = "stop"
         const val BOOK_TURN = "book_turn"
+        const val READER_PROBE = "reader_probe"
         private const val PAGE_POLL_MS = 900L
         private const val PAGE_SETTLE_MS = 200L
         private const val CHANNEL = "projection"

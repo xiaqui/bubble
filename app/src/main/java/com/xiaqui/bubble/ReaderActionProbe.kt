@@ -29,3 +29,20 @@ internal fun isProbeWindowClear(windowId: Int, area: Box, topFirst: List<ReaderS
     return target.focusedApplication && target.bounds.intersect(area) == area &&
         topFirst.take(index).none { it.bounds.intersect(area) != null }
 }
+
+internal class ReaderActionTrial(
+    val reader: ReaderWindow, private val page: PageSignature, val candidate: ReaderActionCandidate
+) {
+    private val attempt = PageTurnAttempt()
+
+    fun run(
+        current: PageSignature?, target: ReaderWindow?, direction: ReaderDirection,
+        send: (ReaderActionCandidate, ReaderDirection) -> Boolean?
+    ): Boolean? {
+        var accepted: Boolean? = null
+        attempt.complete(page.matchesForTurn(current), reader === target && direction in candidate.directions) {
+            accepted = send(candidate, direction)
+        }
+        return accepted
+    }
+}

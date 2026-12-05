@@ -30,4 +30,15 @@
     <string name="book_turn_explanation">ブックライブの最終吹き出しを押したときに、読書画面を1回だけタップします。使う場合は許可して、実際の読書画面で最初に「拡大」を押してください。Androidの許可画面に表示される画面取得権限は、窓の位置と前面状態の確認に使います。画面の文字や入力履歴は読み取りません。設定からいつでも解除できます。</string>
     <string name="legacy_next_guide">次ページ\nここを押す</string>
     <string name="probe_explanation">Android 6の試験です。読書画面で「ページ送り確認」を押した場合だけ、ブックライブが公開する水平スクロールの有無を確認します。本文や入力は読みません。</string>
+    <string name="probe_opt_in">この読書セッションでページ送りを試験する</string>
+    <string name="probe_check">ページ送り確認（試験）</string>
+    <string name="probe_unknown">試験対象を確認できません。許可を確認し、読書画面を全画面で開いてください。</string>
+    <string name="probe_none">安全に試せる読書用スクロールを一意に確認できません。</string>
+    <string name="probe_one_candidate">読書用スクロール候補1件</string>
+    <string name="probe_try_left">左スクロールを1回試す</string>
+    <string name="probe_try_right">右スクロールを1回試す</string>
+    <string name="probe_cancel">試験を取り消す</string>
+    <string name="probe_accepted">操作が受理されました。実際のページ移動は画面で確認してください。</string>
+    <string name="probe_rejected">ページ送り操作が拒否されました。</string>
+    <string name="probe_stale">画面または試験条件が変わりました。操作は実行されませんでした。</string>
 </resources>
