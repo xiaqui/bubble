@@ -28,6 +28,14 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
     private val input = ByteBuffer.allocateDirect(WIDTH * HEIGHT * Float.SIZE_BYTES)
         .order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val pixels = IntArray(WIDTH * HEIGHT)
+    private var activeRun: OrtSession.RunOptions? = null
+    private var stopping = false
+
+    @Synchronized
+    fun cancel() {
+        stopping = true
+        activeRun?.setTerminate(true)
+    }
 
     fun detect(page: Bitmap, modelInitMs: Long): Detection {
         val begin = SystemClock.elapsedRealtime()
@@ -48,15 +56,26 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
         input.rewind()
         OnnxTensor.createTensor(environment, input, longArrayOf(1, HEIGHT.toLong(), WIDTH.toLong(), 1))
             .use { tensor ->
-                val start = SystemClock.elapsedRealtime()
-                session.run(mapOf("image" to tensor)).use { result ->
-                    val afterInference = SystemClock.elapsedRealtime()
-                    val logits = (result.get(0) as OnnxTensor).floatBuffer
-                    val bubbles = extractMasks(WIDTH, HEIGHT, mapping) { x, y, channel ->
-                        logits.get((y * WIDTH + x) * 3 + channel)
+                OrtSession.RunOptions().use { options ->
+                    synchronized(this) {
+                        if (stopping) return Detection(emptyList())
+                        activeRun = options
                     }
-                    return Detection(bubbles, afterInference - start, start - begin,
-                        SystemClock.elapsedRealtime() - afterInference, modelInitMs)
+                    try {
+                        val start = SystemClock.elapsedRealtime()
+                        session.run(mapOf("image" to tensor), options).use { result ->
+                            val afterInference = SystemClock.elapsedRealtime()
+                            if (synchronized(this) { stopping }) return Detection(emptyList())
+                            val logits = (result.get(0) as OnnxTensor).floatBuffer
+                            val bubbles = extractMasks(WIDTH, HEIGHT, mapping) { x, y, channel ->
+                                logits.get((y * WIDTH + x) * 3 + channel)
+                            }
+                            return Detection(bubbles, afterInference - start, start - begin,
+                                SystemClock.elapsedRealtime() - afterInference, modelInitMs)
+                        }
+                    } finally {
+                        synchronized(this) { activeRun = null }
+                    }
                 }
             }
     }

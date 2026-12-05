@@ -62,7 +62,7 @@ class ProjectionService : Service() {
     private var reading: Reading? = null
     private var displayedAt: Box? = null
     private var checkAfter = 0L
-    private var detector: Detector? = null // Owned by the worker.
+    @Volatile private var detector: Detector? = null // Created and closed on the worker.
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() { stopSession() }
 
@@ -342,7 +342,7 @@ class ProjectionService : Service() {
                 val initStart = SystemClock.elapsedRealtime()
                 val existing = detector
                 val active = existing ?: Detector(assets).also { detector = it }
-                active.detect(shot.bitmap,
+                if (stopped) null else active.detect(shot.bitmap,
                     if (existing == null) SystemClock.elapsedRealtime() - initStart else 0)
             }
         } catch (_: Exception) {
@@ -538,6 +538,7 @@ class ProjectionService : Service() {
         if (stopped) return
         stopped = true
         main.removeCallbacksAndMessages(null)
+        runCatching { detector?.cancel() }
         runCatching { windows.clear() }
         reading = null
         displayedAt = null
