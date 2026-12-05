@@ -2,7 +2,7 @@
 
 repo: xiaqui/bubble
 parent: bubble.ch
-状態：着手可。第1〜5節が現行タスク。第6節は後続覚書。
+状態：0.3.1の試作を作業ブランチで検証中。第1〜5節が現行タスク。第6節は後続覚書。
 基準：0.3.0 / code 5、PR #4、Rakuten BIGでページ送り許可後の動作を実機確認・まじおk・merge済み（f4c0b1be1e5eb1ccfa426c4921745abd9e868ade）。
 対象：Public repo xiaqui/bubble。着手時の最新mainを使う。
 

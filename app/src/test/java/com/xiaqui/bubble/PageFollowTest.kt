@@ -86,4 +86,17 @@ class PageFollowTest {
         assertFalse(pageA.matches(pageB, covered))
         assertFalse(follow.ready(pageB, pageB))
     }
+
+    @Test fun explicitReleaseStopsFollowingUntilAnotherManualCapture() {
+        val follow = PageFollow()
+        follow.submitted(pageA)
+        assertFalse(follow.changed(pageA))
+        assertTrue(follow.ready(pageB, pageB))
+        follow.reset()
+        assertFalse(follow.observes(fixedOverlayVisible = false))
+        assertFalse(follow.ready(pageB, pageB))
+        assertFalse(follow.ready(pageC, pageC))
+        follow.submitted(pageC)
+        assertTrue(follow.ready(pageA, pageA))
+    }
 }

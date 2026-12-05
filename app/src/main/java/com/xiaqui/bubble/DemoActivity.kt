@@ -6,7 +6,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -41,6 +44,12 @@ class DemoActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         comic = SampleComic(this)
+        if (Build.VERSION.SDK_INT == 23) {
+            comic.setOnClickListener {
+                revision.invalidate()
+                comic.advance()
+            }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(comic, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -63,6 +72,18 @@ class DemoActivity : Activity() {
             page = (page + 1) % 4
             invalidate()
         }
+
+        private val leftTap = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = event.x in 0f..(width / 4f)
+
+            override fun onSingleTapUp(event: MotionEvent): Boolean =
+                event.x in 0f..(width / 4f) && performClick()
+        })
+
+        override fun onTouchEvent(event: MotionEvent): Boolean =
+            if (Build.VERSION.SDK_INT == 23) leftTap.onTouchEvent(event) else super.onTouchEvent(event)
+
+        override fun performClick(): Boolean = super.performClick()
 
         override fun onDraw(canvas: Canvas) {
             canvas.drawColor(Color.WHITE)

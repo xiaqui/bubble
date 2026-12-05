@@ -8,12 +8,16 @@ internal class PageFollow {
 
     fun observes(fixedOverlayVisible: Boolean): Boolean = active || fixedOverlayVisible
 
+    fun reset() {
+        submitted = null
+    }
+
     fun submitted(page: PageSignature) {
         submitted = page
     }
 
-    fun changed(current: PageSignature?, covered: Box? = null): Boolean =
-        current != null && !current.isBlack && submitted?.matches(current, covered) == false
+    fun changed(current: PageSignature?, covered: Box? = null, guide: Box? = null): Boolean =
+        current != null && !current.isBlack && submitted?.matches(current, covered, guide) == false
 
     fun ready(candidate: PageSignature, current: PageSignature?): Boolean =
         changed(candidate) && candidate.matches(current) && changed(current)

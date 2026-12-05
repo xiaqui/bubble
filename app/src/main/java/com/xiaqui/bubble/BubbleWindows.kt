@@ -22,11 +22,36 @@ import android.widget.LinearLayout
 
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
     private var current: View? = null
+    private var guideView: View? = null
 
     fun clear() {
-        val view = current ?: return
+        val view = current
         current = null
-        manager.removeViewImmediate(view)
+        try {
+            clearPageGuide()
+        } finally {
+            if (view != null) manager.removeViewImmediate(view)
+        }
+    }
+
+    fun clearPageGuide() {
+        val guide = guideView ?: return
+        guideView = null
+        manager.removeViewImmediate(guide)
+    }
+
+    fun pageGuide(bounds: Box): Boolean {
+        val label = TextView(context).apply {
+            setText(R.string.legacy_next_guide)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xff263545.toInt())
+        }
+        return runCatching {
+            attach(label, bounds, touchable = false, watchOutside = false)
+            guideView = label
+        }.isSuccess
     }
 
     fun launcher(area: Box, message: Int?, action: () -> Unit): Box {
@@ -51,7 +76,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
-        previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit
+        previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit, dismissOutside: () -> Unit
     ): Box {
         val footer = context.dp(48).coerceAtMost(area.height / 2)
         val placement = zoomPlacement(bubble.bounds, area, footer, context.dp(156), requestedScale)
@@ -76,7 +101,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         val panel = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                    dismiss()
+                    dismissOutside()
                     return false
                 }
                 return super.dispatchTouchEvent(event)
@@ -131,6 +156,12 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     @SuppressLint("RtlHardcoded")
     private fun add(view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false) {
         clear()
+        attach(view, box, touchable, watchOutside)
+        current = view
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private fun attach(view: View, box: Box, touchable: Boolean, watchOutside: Boolean) {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -157,7 +188,6 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             if (!touchable) alpha = .65f
         }
         manager.addView(view, params)
-        current = view
     }
 
     private fun button(label: Int, action: () -> Unit) = Button(context).apply {

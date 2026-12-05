@@ -49,6 +49,8 @@ class ProjectionService : Service() {
     private var diagnostics = false
     private var bookTurn = false
     private var confirmedReader: ReaderWindow? = null
+    private var legacyReader: Foreground? = null
+    private var legacyReaderTime = 0L
     private var zoomScale = ZoomLevels.scale(ZoomLevels.DEFAULT_INDEX)
     private var until = 0L
     private var eventStart = 0L
@@ -63,6 +65,7 @@ class ProjectionService : Service() {
     private var windowGeneration = 0
     private var reading: Reading? = null
     private var displayedAt: Box? = null
+    private var displayedGuide: Box? = null
     private var checkAfter = 0L
     @Volatile private var detector: Detector? = null // Created and closed on the worker.
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -89,9 +92,16 @@ class ProjectionService : Service() {
                 }
             } else if (!stillAtTarget(front)) {
                 stopSession()
-            } else if (!busy && !checking && pageFollow.observes(fixed && reading != null) &&
-                SystemClock.elapsedRealtime() >= checkAfter) {
-                checkPage()
+            } else {
+                if (legacyReader != null && !legacyReaderIsCurrent()) {
+                    legacyReader = null
+                    displayedGuide = null
+                    window { windows.clearPageGuide() }
+                }
+                if (!stopped && !busy && !checking && pageFollow.observes(fixed && reading != null) &&
+                    SystemClock.elapsedRealtime() >= checkAfter) {
+                    checkPage()
+                }
             }
             if (!stopped) main.postDelayed(this, 275)
         }
@@ -234,6 +244,7 @@ class ProjectionService : Service() {
     private fun showLauncher(message: Int? = null) {
         if (stopped) return
         reading = null
+        displayedGuide = null
         windowGeneration++
         busy = false
         checking = false
@@ -252,6 +263,10 @@ class ProjectionService : Service() {
             val target = checkNotNull(foreground)
             // A manual zoom with the opt-in checked confirms the current reading window.
             confirmedReader = bookWindow(target)
+        }
+        if (!automatic && Build.VERSION.SDK_INT == 23 && !fixed && !diagnostics) {
+            legacyReader = foreground?.takeIf { !it.activity.isNullOrBlank() }
+            legacyReaderTime = foregroundTime
         }
         val started = SystemClock.elapsedRealtime()
         busy = true
@@ -430,7 +445,7 @@ class ProjectionService : Service() {
             return
         }
         window {
-            displayedAt = windows.zoom(area, selected.shot.bitmap, selected.selection.current,
+            val zoom = windows.zoom(area, selected.shot.bitmap, selected.selection.current,
                 selected.selection.hasPrevious, zoomScale, {
                     selected.selection.previous()
                     showBubble()
@@ -440,9 +455,36 @@ class ProjectionService : Service() {
                         else if (!fixed && !diagnostics) turnPage(selected)
                         else showLauncher()
                     }
-                }, { showLauncher() })
+                }, {
+                    if (reading === selected && !busy) {
+                        pageFollow.reset()
+                        confirmedReader = null
+                        legacyReader = null
+                        showLauncher()
+                    }
+                }, {
+                    if (reading === selected && !busy) showLauncher()
+                })
+            displayedAt = zoom
+            displayedGuide = null
+            if (Build.VERSION.SDK_INT == 23) {
+                val guide = legacyPageGuide(Build.VERSION.SDK_INT, legacyReaderIsCurrent(),
+                    selected.selection.isLast, area, zoom, dp(104).coerceAtMost(area.width / 5),
+                    dp(44), legacyGuideLeftGuard())
+                displayedGuide = guide?.takeIf(windows::pageGuide)
+            }
         }
         busy = false
+    }
+
+    private fun legacyReaderIsCurrent(): Boolean =
+        legacyReader != null && legacyReader == foreground && legacyReaderTime == foregroundTime
+
+    @Suppress("DEPRECATION")
+    private fun legacyGuideLeftGuard(): Int {
+        val appMetrics = DisplayMetrics().also(manager.defaultDisplay::getMetrics)
+        // App metrics give the total horizontal system inset, but do not identify its side.
+        return (screen.width - appMetrics.widthPixels).coerceAtLeast(0) + dp(12)
     }
 
     private fun bookWindow(target: Foreground): ReaderWindow? =
@@ -454,7 +496,7 @@ class ProjectionService : Service() {
             return
         }
         val target = checkNotNull(foreground)
-        val demoToken = if (demo) DemoActivity.currentPageToken() else null
+        val demoToken = if (demo && Build.VERSION.SDK_INT != 23) DemoActivity.currentPageToken() else null
         val reader = confirmedReader?.takeIf { bookTurn && bookWindow(target) === it }
         val point = if (reader == null) null else bookTapPoint()
         if (demoToken == null && (reader == null || point == null)) {
@@ -511,6 +553,7 @@ class ProjectionService : Service() {
         val generation = windowGeneration
         val fixedPage = if (fixed) reading?.shot?.signature else null
         val covered = displayedAt ?: return
+        val guide = displayedGuide
         val source = frames ?: return
         val consentedTarget = foreground ?: return
         val stamp = foregroundTime
@@ -531,10 +574,12 @@ class ProjectionService : Service() {
                     // Mask both observed positions if navigation happened while a frame was arriving.
                     val nextCovered = displayedAt ?: return@complete
                     val ignored = covered.union(nextCovered)
+                    val nextGuide = displayedGuide
+                    val ignoredGuide = if (guide != null && nextGuide != null) guide.union(nextGuide) else guide ?: nextGuide
                     checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
                     if (fixedPage != null) {
                         if (!fixedPage.matches(signature, ignored)) showLauncher()
-                    } else if (pageFollow.changed(signature, ignored)) {
+                    } else if (pageFollow.changed(signature, ignored, ignoredGuide)) {
                         capture(automatic = true)
                     } else if ((signature == null || signature.isBlack) && reading != null) {
                         showLauncher()
@@ -580,6 +625,7 @@ class ProjectionService : Service() {
         runCatching { windows.clear() }
         reading = null
         displayedAt = null
+        displayedGuide = null
         if (receiverRegistered) unregisterReceiver(screenOff)
         val active = projection
         projection = null
