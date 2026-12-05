@@ -117,7 +117,7 @@ class ProjectionService : Service() {
             fixed = intent.getBooleanExtra(FIXED, false)
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
             if (!checkSession()) return START_NOT_STICKY
-            screen = screen()
+            screen = readScreen()
             area = usableArea(screen)
             val capture = getSystemService(MediaProjectionManager::class.java)
                 .getMediaProjection(Activity.RESULT_OK, consent) ?: error("Missing projection")
@@ -139,7 +139,7 @@ class ProjectionService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::screen.isInitialized && screen != screen()) stopSession(R.string.restart_rotation)
+        if (::screen.isInitialized && screen != readScreen()) stopSession(R.string.restart_rotation)
     }
 
     override fun onDestroy() {
@@ -198,7 +198,7 @@ class ProjectionService : Service() {
             stopSession()
             return false
         }
-        if (::screen.isInitialized && screen != screen()) {
+        if (::screen.isInitialized && screen != readScreen()) {
             stopSession(R.string.restart_rotation)
             return false
         }
@@ -369,7 +369,7 @@ class ProjectionService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun screen(): Screen {
+    private fun readScreen(): Screen {
         val display = manager.defaultDisplay
         val metrics = DisplayMetrics().also(display::getRealMetrics)
         return Screen(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, display.rotation)
