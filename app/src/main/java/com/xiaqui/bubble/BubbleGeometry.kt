@@ -131,6 +131,11 @@ internal class PageSignature private constructor(
     fun matches(current: PageSignature?, covered: Box? = null): Boolean =
         current != null && !current.isBlack && !current.changedFrom(this, covered)
 
+    // A coordinate tap needs a stricter check than ordinary page-change monitoring.
+    fun matchesForTurn(current: PageSignature?): Boolean =
+        current != null && !current.isBlack && width == current.width && height == current.height &&
+            samples.indices.all { abs(samples[it] - current.samples[it]) <= 12 }
+
     private fun changedFrom(previous: PageSignature, covered: Box?): Boolean {
         if (width != previous.width || height != previous.height) return true
         var compared = 0

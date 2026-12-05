@@ -12,15 +12,44 @@ import android.widget.Button
 import android.widget.LinearLayout
 
 class DemoActivity : Activity() {
+    private lateinit var comic: SampleComic
+    private val revision = DemoPageRevision()
+
+    override fun onResume() {
+        super.onResume()
+        revision.invalidate()
+        activeDemo = this
+    }
+
+    override fun onPause() {
+        if (activeDemo === this) activeDemo = null
+        super.onPause()
+    }
+
+    internal companion object {
+        private var activeDemo: DemoActivity? = null
+
+        // The revision changes on manual turns, automatic turns, and re-entry.
+        fun currentPageToken(): Any? = activeDemo?.revision?.token
+
+        fun turnPage(expected: Any) {
+            val activity = activeDemo ?: return
+            if (activity.revision.consume(expected)) activity.comic.advance()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val comic = SampleComic(this)
+        comic = SampleComic(this)
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(comic, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(Button(this@DemoActivity).apply {
                 setText(R.string.demo_next)
-                setOnClickListener { comic.advance() }
+                setOnClickListener {
+                    revision.invalidate()
+                    comic.advance()
+                }
             })
         })
     }
@@ -31,12 +60,13 @@ class DemoActivity : Activity() {
         private var page = 0
 
         fun advance() {
-            page = (page + 1) % 3
+            page = (page + 1) % 4
             invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
             canvas.drawColor(Color.WHITE)
+            if (page == 3) return
             canvas.save()
             canvas.scale(width / 480f, height / 640f)
             if (page == 2) {

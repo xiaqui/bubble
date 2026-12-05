@@ -29,11 +29,24 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         manager.removeViewImmediate(view)
     }
 
-    fun launcher(area: Box, action: () -> Unit) {
-        val width = context.dp(64).coerceAtMost(area.width)
-        val height = context.dp(52).coerceAtMost(area.height)
+    fun launcher(area: Box, message: Int?, action: () -> Unit): Box {
+        val width = context.dp(if (message == null) 64 else 200).coerceAtMost(area.width)
+        val height = context.dp(if (message == null) 52 else 112).coerceAtMost(area.height)
         val top = area.centerY - height / 2
-        add(button(R.string.zoom, action), Box(area.right - width, top, area.right, top + height))
+        val bounds = Box(area.right - width, top, area.right, top + height)
+        val launch = button(R.string.zoom, action)
+        val content = if (message == null) launch else LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                setText(message)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(0xff263545.toInt())
+                setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(launch, LinearLayout.LayoutParams(-1, context.dp(48).coerceAtMost(height / 2)))
+        }
+        add(content, bounds)
+        return bounds
     }
 
     fun zoom(

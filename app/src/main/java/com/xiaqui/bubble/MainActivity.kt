@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
     private lateinit var zoom: Spinner
+    private var bookTurn: CheckBox? = null
 
     private val preferences by lazy { getSharedPreferences("reading_settings", MODE_PRIVATE) }
 
@@ -95,6 +96,16 @@ class MainActivity : Activity() {
             }
         }
         controls.addView(zoom)
+        if (Build.VERSION.SDK_INT >= 24) {
+            controls.addView(TextView(this).apply { setText(R.string.book_turn_explanation) })
+            bookTurn = CheckBox(this).apply {
+                id = R.id.book_turn_opt_in
+                setText(R.string.book_turn_opt_in)
+            }.also { controls.addView(it) }
+            button(R.string.book_turn_settings) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
         button(R.string.start_reader) { askForProjection(READER) }
         button(R.string.start_demo) { askForProjection(DEMO) }
         button(R.string.stop) { stopService(Intent(this, ProjectionService::class.java)) }
@@ -135,6 +146,7 @@ class MainActivity : Activity() {
             .putExtra(ProjectionService.FIXED, fixed.isChecked)
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
             .putExtra(ProjectionService.ZOOM_LEVEL, ZoomLevels.index(zoom.selectedItemPosition))
+            .putExtra(ProjectionService.BOOK_TURN, !demo && bookTurn?.isChecked == true)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         if (demo) startActivity(Intent(this, DemoActivity::class.java)) else moveTaskToBack(true)
     }
