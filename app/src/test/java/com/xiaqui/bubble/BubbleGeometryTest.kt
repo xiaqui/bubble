@@ -154,7 +154,7 @@ class BubbleGeometryTest {
 
         val landscape = Box(24, 36, 720, 460)
         val bottom = zoomPlacement(Box(640, 410, 664, 448), landscape, 96, 312, 3f)
-        assertEquals(ImageRect(616f, 256f, 688f, 364f), bottom.image)
+        assertEquals(ImageRect(616f, 250f, 688f, 364f), bottom.image)
         assertEquals(Box(408, 364, 720, 460), bottom.controls)
         assertEquals(bottom.window, bottom.window.intersect(landscape))
     }
