@@ -1,0 +1,100 @@
+name: Reviewed Bubble Overlay release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/release/request.json']
+
+permissions:
+  contents: read
+concurrency:
+  group: bubble-normal-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      source: ${{ steps.request.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read approved source from main
+        id: request
+        run: |
+          set -euo pipefail
+          source_sha=$(jq -er '.head | strings | select(test("^[0-9a-f]{40}$"))' .github/release/request.json)
+          printf 'source=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
+          printf 'workflows=%s\n' "$(git rev-parse HEAD:.github/workflows)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.request.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build reviewed APK without signing credentials
+        env:
+          SOURCE_SHA: ${{ steps.request.outputs.source }}
+          MAIN_WORKFLOWS: ${{ steps.request.outputs.workflows }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if [[ "$(git rev-parse HEAD:.github/workflows)" != "$MAIN_WORKFLOWS" ]]; then
+            echo "The approved source and main must have identical workflow files for release tagging." >&2
+            exit 1
+          fi
+          gradle :app:assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-release
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  deliver:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # Execute only the signing and publishing tools from the trusted main request.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-release
+          path: ${{ runner.temp }}/unsigned-release
+      - name: Sign the reviewed APK
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash .github/scripts/sign-release.sh "$RUNNER_TEMP/unsigned-release/app-release-unsigned.apk" "$RUNNER_TEMP/release"
+      - name: Publish the verified APK to the normal Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.build.outputs.source }}
+          TAG: ${{ steps.sign.outputs.tag }}
+          APK_NAME: ${{ steps.sign.outputs.apk_name }}
+          VERSION_CODE: ${{ steps.sign.outputs.version_code }}
+        run: bash .github/scripts/publish-release.sh "$RUNNER_TEMP/release"
