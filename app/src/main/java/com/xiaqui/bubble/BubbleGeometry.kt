@@ -53,7 +53,17 @@ internal object ZoomLevels {
     fun scale(value: Int): Float = 1f + index(value) * .25f
 }
 
-internal data class ZoomPlacement(val window: Box, val scale: Float)
+internal data class ImageRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun relativeTo(origin: Box) =
+        ImageRect(left - origin.left, top - origin.top, right - origin.left, bottom - origin.top)
+
+    fun enclosingBox() = Box(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())
+}
+
+internal data class ZoomPlacement(val image: ImageRect, val controls: Box, val scale: Float) {
+    val imageBounds = image.enclosingBox()
+    val window = imageBounds.union(controls)
+}
 
 internal fun zoomPlacement(
     source: Box, view: Box, footer: Int, minWidth: Int, requestedScale: Float = 1.75f
@@ -61,11 +71,22 @@ internal fun zoomPlacement(
     val imageAreaHeight = (view.height - footer).coerceAtLeast(1)
     val scale = minOf(requestedScale, view.width.toFloat() / source.width,
         imageAreaHeight.toFloat() / source.height)
-    val width = maxOf(minWidth, ceil(source.width * scale).toInt()).coerceIn(1, view.width)
-    val height = ceil(source.height * scale).toInt().coerceIn(1, imageAreaHeight) + footer
-    val left = (source.centerX - width / 2).coerceIn(view.left, (view.right - width).coerceAtLeast(view.left))
-    val top = (source.centerY - (height - footer) / 2).coerceIn(view.top, (view.bottom - height).coerceAtLeast(view.top))
-    return ZoomPlacement(Box(left, top, left + width, top + height), scale)
+    val imageWidth = source.width * scale
+    val imageHeight = source.height * scale
+    val centerX = (source.left + source.right) / 2f
+    val centerY = (source.top + source.bottom) / 2f
+    val left = (centerX - imageWidth / 2f).coerceIn(view.left.toFloat(),
+        (view.right - imageWidth).coerceAtLeast(view.left.toFloat()))
+    val top = (centerY - imageHeight / 2f).coerceIn(view.top.toFloat(),
+        (view.top + imageAreaHeight - imageHeight).coerceAtLeast(view.top.toFloat()))
+    val image = ImageRect(left, top, left + imageWidth, top + imageHeight)
+
+    // Round outward only for the Android child view; the image keeps its subpixel center.
+    val bounds = image.enclosingBox()
+    val controlsWidth = maxOf(minWidth, bounds.width).coerceAtMost(view.width)
+    val controlsLeft = (bounds.centerX - controlsWidth / 2).coerceIn(view.left, view.right - controlsWidth)
+    val controls = Box(controlsLeft, bounds.bottom, controlsLeft + controlsWidth, bounds.bottom + footer)
+    return ZoomPlacement(image, controls, scale)
 }
 
 internal class BubbleSelection(val bubbles: List<Bubble>) {

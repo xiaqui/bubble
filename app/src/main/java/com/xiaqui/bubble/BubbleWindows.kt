@@ -42,7 +42,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     ): Box {
         val footer = context.dp(48).coerceAtMost(area.height / 2)
         val placement = zoomPlacement(bubble.bounds, area, footer, context.dp(156), requestedScale)
-        val crop = BubbleImage(context, image, bubble, placement.scale).apply {
+        val crop = BubbleImage(context, image, bubble, placement.image.relativeTo(placement.imageBounds),
+            placement.scale).apply {
             contentDescription = context.getString(R.string.next)
             setOnClickListener { next() }
         }
@@ -53,7 +54,13 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 LinearLayout.LayoutParams(0, -1, 1f))
             addView(button(R.string.close_zoom, dismiss), LinearLayout.LayoutParams(0, -1, 1f))
         }
-        val panel = object : LinearLayout(context) {
+        fun layout(bounds: Box) = FrameLayout.LayoutParams(
+            bounds.width, bounds.height, Gravity.TOP or Gravity.START
+        ).apply {
+            leftMargin = bounds.left - placement.window.left
+            topMargin = bounds.top - placement.window.top
+        }
+        val panel = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                     dismiss()
@@ -62,9 +69,9 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            orientation = LinearLayout.VERTICAL
-            addView(crop, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(controls, LinearLayout.LayoutParams(-1, footer))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            addView(crop, layout(placement.imageBounds))
+            addView(controls, layout(placement.controls))
         }
         add(panel, placement.window, watchOutside = true)
         return placement.window
@@ -150,24 +157,17 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     private class BubbleImage(
-        context: Context, private val page: Bitmap, private val bubble: Bubble, private val requestedScale: Float
+        context: Context, private val page: Bitmap, bubble: Bubble, image: ImageRect, scale: Float
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val source = bubble.bounds.let { Rect(it.left, it.top, it.right, it.bottom) }
-        private val destination = RectF()
-        private val mask = Path()
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            val scale = minOf(requestedScale, w.toFloat() / source.width(), h.toFloat() / source.height())
-            val imageWidth = source.width() * scale
-            val imageHeight = source.height() * scale
-            val left = (w - imageWidth) / 2f
-            val top = (h - imageHeight) / 2f
-            destination.set(left, top, left + imageWidth, top + imageHeight)
-            mask.reset()
+        private val destination = RectF(image.left, image.top, image.right, image.bottom)
+        private val mask = Path().apply {
             for (strip in bubble.mask) {
-                mask.addRect(left + (strip.left - source.left) * scale, top + (strip.top - source.top) * scale,
-                    left + (strip.right - source.left) * scale, top + (strip.bottom - source.top) * scale,
+                addRect(image.left + (strip.left - source.left) * scale,
+                    image.top + (strip.top - source.top) * scale,
+                    image.left + (strip.right - source.left) * scale,
+                    image.top + (strip.bottom - source.top) * scale,
                     Path.Direction.CW)
             }
         }

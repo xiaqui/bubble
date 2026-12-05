@@ -133,11 +133,61 @@ class BubbleGeometryTest {
 
     @Test fun narrowImageKeepsItsCenterNearBothHorizontalEdges() {
         val screen = Box(0, 0, 400, 600)
-        for (source in listOf(Box(350, 200, 380, 300), Box(20, 200, 50, 300))) {
-            val placement = zoomPlacement(source, screen, 48, 156, 1.75f)
-            // The existing BubbleImage is centered in the full-width window.
-            val drawnCenter = placement.window.left + placement.window.width / 2f
-            assertEquals(source.centerX.toFloat(), drawnCenter, .001f)
+        val right = zoomPlacement(Box(350, 200, 380, 300), screen, 48, 156, 1.75f)
+        val left = zoomPlacement(Box(20, 200, 50, 300), screen, 48, 156, 1.75f)
+        assertEquals(ImageRect(338.75f, 162.5f, 391.25f, 337.5f), right.image)
+        assertEquals(ImageRect(8.75f, 162.5f, 61.25f, 337.5f), left.image)
+        assertEquals(Box(244, 338, 400, 386), right.controls)
+        assertEquals(Box(0, 338, 156, 386), left.controls)
+        assertEquals(Box(244, 162, 400, 386), right.window)
+        assertEquals(Box(0, 162, 156, 386), left.window)
+    }
+
+    @Test fun viewportAndFooterOnlyMoveImagesThatWouldOverflow() {
+        val screen = Box(0, 0, 400, 600)
+        val right = zoomPlacement(Box(386, 200, 396, 240), screen, 48, 156, 3f)
+        val left = zoomPlacement(Box(4, 200, 14, 240), screen, 48, 156, 3f)
+        val top = zoomPlacement(Box(174, 8, 226, 28), screen, 48, 156, 3f)
+        assertEquals(ImageRect(370f, 160f, 400f, 280f), right.image)
+        assertEquals(ImageRect(0f, 160f, 30f, 280f), left.image)
+        assertEquals(ImageRect(122f, 0f, 278f, 60f), top.image)
+
+        val landscape = Box(24, 36, 720, 460)
+        val bottom = zoomPlacement(Box(640, 410, 664, 448), landscape, 96, 312, 3f)
+        assertEquals(ImageRect(616f, 256f, 688f, 364f), bottom.image)
+        assertEquals(Box(408, 364, 720, 460), bottom.controls)
+        assertEquals(bottom.window, bottom.window.intersect(landscape))
+    }
+
+    @Test fun fractionalCenterAndImageToViewCoordinatesAreRetainedWithInsets() {
+        val area = Box(37, 53, 730, 530)
+        val source = Box(340, 190, 371, 291)
+        for ((factor, expected) in listOf(
+            1f to ImageRect(340f, 190f, 371f, 291f),
+            1.75f to ImageRect(328.375f, 152.125f, 382.625f, 328.875f),
+            3f to ImageRect(309f, 89f, 402f, 392f)
+        )) {
+            val placement = zoomPlacement(source, area, 72, 234, factor)
+            assertEquals(expected, placement.image)
+            val local = placement.image.relativeTo(placement.imageBounds)
+            val windowLocal = placement.image.relativeTo(placement.window)
+            assertEquals(windowLocal.left, local.left + placement.imageBounds.left - placement.window.left, .001f)
+            assertEquals(windowLocal.top, local.top + placement.imageBounds.top - placement.window.top, .001f)
+            assertEquals(source.width * factor, local.right - local.left, .001f)
+            assertEquals(source.height * factor, local.bottom - local.top, .001f)
+            assertEquals(placement.imageBounds.bottom, placement.controls.top)
         }
+    }
+
+    @Test fun oversizeImageScalesWithoutCroppingOrChangingItsAspectRatio() {
+        val screen = Box(30, 40, 430, 640)
+        val source = Box(40, 80, 400, 620)
+        val placement = zoomPlacement(source, screen, 48, 156, 3f)
+        assertEquals(552f / 540f, placement.scale, .001f)
+        assertEquals(source.width * placement.scale, placement.image.right - placement.image.left, .001f)
+        assertEquals(552f, placement.image.bottom - placement.image.top, .001f)
+        assertEquals(40f, placement.image.top, .001f)
+        assertEquals(592f, placement.image.bottom, .001f)
+        assertEquals(placement.window, placement.window.intersect(screen))
     }
 }
