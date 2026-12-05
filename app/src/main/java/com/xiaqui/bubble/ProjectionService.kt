@@ -425,10 +425,46 @@ class ProjectionService : Service() {
                     selected.selection.previous()
                     showBubble()
                 }, {
-                    if (selected.selection.next()) showBubble() else showLauncher()
+                    if (reading === selected && !busy) {
+                        if (selected.selection.next()) showBubble()
+                        else if (demo && !fixed && !diagnostics) turnDemoPage(selected)
+                        else showLauncher()
+                    }
                 }, { showLauncher() })
         }
         busy = false
+    }
+
+    private fun turnDemoPage(selected: Reading) {
+        if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            stopSession()
+            return
+        }
+        val source = frames ?: return
+        val target = checkNotNull(foreground)
+        val stamp = foregroundTime
+        val generation = ++windowGeneration
+        busy = true
+        checking = false
+        reading = null
+        window { windows.clear() }
+        worker.postDelayed({
+            if (!canReadFrame(target, stamp)) return@postDelayed
+            source.request { image ->
+                val current = runCatching {
+                    if (canReadFrame(target, stamp)) image?.signature() else null
+                }.getOrNull()
+                main.post {
+                    if (!stopped && generation == windowGeneration &&
+                        checkSession() && stillAtTarget(refreshForeground())) {
+                        if (selected.shot.signature.matches(current)) DemoActivity.turnPage()
+                        showLauncher()
+                    } else if (!stopped && generation == windowGeneration) {
+                        stopSession()
+                    }
+                }
+            }
+        }, 120)
     }
 
     private fun checkPage() {

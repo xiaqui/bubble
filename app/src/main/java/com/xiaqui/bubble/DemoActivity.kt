@@ -12,9 +12,30 @@ import android.widget.Button
 import android.widget.LinearLayout
 
 class DemoActivity : Activity() {
+    private lateinit var comic: SampleComic
+
+    override fun onResume() {
+        super.onResume()
+        activeDemo = this
+    }
+
+    override fun onPause() {
+        if (activeDemo === this) activeDemo = null
+        super.onPause()
+    }
+
+    internal companion object {
+        private var activeDemo: DemoActivity? = null
+
+        // Main-thread action on our own resumed activity.
+        fun turnPage() {
+            activeDemo?.comic?.advance()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val comic = SampleComic(this)
+        comic = SampleComic(this)
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(comic, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -31,12 +52,13 @@ class DemoActivity : Activity() {
         private var page = 0
 
         fun advance() {
-            page = (page + 1) % 3
+            page = (page + 1) % 4
             invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
             canvas.drawColor(Color.WHITE)
+            if (page == 3) return
             canvas.save()
             canvas.scale(width / 480f, height / 640f)
             if (page == 2) {
