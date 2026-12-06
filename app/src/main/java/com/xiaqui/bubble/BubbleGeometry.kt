@@ -278,6 +278,9 @@ internal class PageSignature private constructor(
             return PageMatch.UNAVAILABLE
         var compared = 0
         var changed = 0
+        var previousLit = 0
+        var currentLit = 0
+        val masked = modeButton != null || current.modeButton != null
         val threshold = if (strict) 13 else 30
         for (index in samples.indices) {
             // Each signature omits its own button. Compare only positions visible in both frames.
@@ -286,10 +289,14 @@ internal class PageSignature private constructor(
             val y = coordinate(index / COLUMNS, height, ROWS, 8)
             if (covered.any { it.contains(x, y) }) continue
             compared++
+            if (samples[index] > 12) previousLit++
+            if (current.samples[index] > 12) currentLit++
             if (abs(samples[index] - current.samples[index]) >= threshold) changed++
         }
-        val minimum = if (strict) samples.size / 2 else samples.size / 25
-        if (compared < minimum) return PageMatch.UNAVAILABLE
+        val blackLimit = samples.size / 25
+        val minimum = if (strict || masked && covered.isEmpty()) samples.size / 2 else blackLimit
+        if (compared < minimum || masked && (previousLit < blackLimit || currentLit < blackLimit))
+            return PageMatch.UNAVAILABLE
         val different = if (strict) changed > 0 else changed * 100 >= compared * 12
         return if (different) PageMatch.CHANGED else PageMatch.SAME
     }

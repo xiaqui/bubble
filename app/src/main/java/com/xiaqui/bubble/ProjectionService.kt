@@ -327,7 +327,8 @@ class ProjectionService : Service() {
     // A frame straddling a layout change cannot be attributed to a single mask.
     private fun requestPageFrame(
         source: CaptureFrames, target: Foreground, stamp: Long, generation: Int, modeToken: Int?,
-        captureStarted: Long? = null, discard: () -> Unit = {}, consume: (PageSignature?, Shot?) -> Unit
+        captureStarted: Long? = null, retryLayout: Boolean = false, discard: () -> Unit = {},
+        consume: (PageSignature?, Shot?) -> Unit
     ) {
         if (!accepts(generation, modeToken)) {
             discard()
@@ -338,11 +339,19 @@ class ProjectionService : Service() {
             stopSession()
             return
         }
+        fun unstablePlacement() {
+            if (retryLayout) {
+                main.postDelayed({
+                    requestPageFrame(source, target, stamp, generation, modeToken,
+                        captureStarted = captureStarted, discard = discard, consume = consume)
+                }, 120)
+            } else consume(null, null)
+        }
         val placement = if (modeToken != null) windows.modeLauncherPlacement() else null
         val modeButton = placement?.bounds
         if (modeToken != null && (modeButton == null ||
                 modeButton.intersect(Box(0, 0, screen.width, screen.height)) != modeButton)) {
-            consume(null, null)
+            unstablePlacement()
             return
         }
         worker.post {
@@ -371,7 +380,7 @@ class ProjectionService : Service() {
                     }
                     if (modeToken != null && windows.modeLauncherPlacement() != placement) {
                         shot?.bitmap?.recycle()
-                        consume(null, null)
+                        unstablePlacement()
                     } else consume(signature, shot)
                 }
             }
@@ -415,7 +424,7 @@ class ProjectionService : Service() {
         shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long,
         generation: Int, modeToken: Int?, automatic: Boolean
     ) {
-        if (!accepts(generation, modeToken)) {
+        if (!accepts(generation, modeToken) || !canReadFrame(target, requestStamp, generation, modeToken)) {
             shot.bitmap.recycle()
             return
         }
@@ -466,7 +475,7 @@ class ProjectionService : Service() {
                 return@post
             }
             requestPageFrame(source, target, requestStamp, generation, modeToken,
-                discard = shot.bitmap::recycle) { current, _ ->
+                retryLayout = modeToken != null, discard = shot.bitmap::recycle) { current, _ ->
                 if (!checkSession() || !stillAtTarget(refreshForeground())) {
                     shot.bitmap.recycle()
                     stopSession()

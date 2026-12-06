@@ -184,6 +184,19 @@ class BubbleGeometryTest {
         assertEquals(PageMatch.UNAVAILABLE, left.compare(right, strict = true))
     }
 
+    @Test fun strictMatchRejectsTwoFramesWhoseSharedVisibleAreaIsBlack() {
+        val first = Box(0, 105, 90, 290)
+        val second = Box(210, 105, 300, 290)
+        fun frame(mask: Box, lit: Box) = PageSignature.sample(300, 400, mask) { x, y ->
+            if (lit.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        val a = frame(first, second)
+        val b = frame(second, first)
+        assertFalse(a.isBlack)
+        assertFalse(b.isBlack)
+        assertEquals(PageMatch.UNAVAILABLE, a.compare(b, strict = true))
+    }
+
     @Test fun recognitionExcludesButtonForegroundWithoutDiscardingAnAdjacentBubble() {
         val button = Box(70, 44, 108, 78)
         val beside = Box(50, 48, 70, 70)
