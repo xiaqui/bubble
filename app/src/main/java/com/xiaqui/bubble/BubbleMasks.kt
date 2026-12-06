@@ -10,15 +10,19 @@ internal fun extractMasks(
     width: Int,
     height: Int,
     mapping: Letterbox,
+    modeButton: Box? = null,
     logit: (x: Int, y: Int, channel: Int) -> Float
 ): List<Bubble> {
     val step = 2
     val columns = (width + step - 1) / step
     val rows = (height + step - 1) / step
+    val excluded = modeButton?.let(mapping::modelBounds)
     val labels = IntArray(columns * rows) { index ->
         val x = index % columns * step
         val y = index / columns * step
-        if (mapping.content.contains(x, y) && logit(x, y, 0) >= 0f) UNVISITED else 0
+        val covered = excluded != null && x < excluded.right && x + step > excluded.left &&
+            y < excluded.bottom && y + step > excluded.top
+        if (!covered && mapping.content.contains(x, y) && logit(x, y, 0) >= 0f) UNVISITED else 0
     }
     val queue = IntArray(labels.size)
     val detections = mutableListOf<Pair<Double, Bubble>>()

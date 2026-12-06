@@ -96,6 +96,19 @@ class BubbleGeometryTest {
         assertFalse(isTapMovement(0f, -9f, 8))
     }
 
+    @Test fun selectorTargetIsSplitAroundThePersistentReleaseButton() {
+        val source = Box(250, 480, 400, 600)
+        val button = Box(336, 536, 392, 592)
+        val regions = excluding(source, button)
+
+        assertTrue(regions.isNotEmpty())
+        assertTrue(regions.all { it.intersect(button) == null })
+        assertEquals(source.width * source.height - button.width * button.height,
+            regions.sumOf { it.width * it.height })
+        assertEquals(listOf(source), excluding(source, null))
+        assertEquals(listOf(source), excluding(source, Box(0, 0, 10, 10)))
+    }
+
     @Test fun selectorTapGateRejectsDragCancelAndMultiplePointers() {
         val tap = TapGestureGate(8)
         tap.down(10f, 20f)
@@ -139,6 +152,71 @@ class BubbleGeometryTest {
         }
         assertTrue(original.matches(onlyOverlays, overlays))
         assertFalse(original.matches(changedGap, overlays))
+    }
+
+    @Test fun persistentButtonMasksEachFrameWithoutHidingChangesBetweenPositions() {
+        val previous = Box(230, 320, 285, 380)
+        val moved = Box(230, 225, 285, 285)
+        val paper = 0xffeeeeee.toInt()
+        val mark = 0xffcccccc.toInt()
+        val original = PageSignature.sample(300, 400, previous) { _, _ -> paper }
+        val overlaid = PageSignature.sample(300, 400, moved) { x, y ->
+            if (previous.contains(x, y) || moved.contains(x, y)) mark else paper
+        }
+        val changed = PageSignature.sample(300, 400, moved) { x, y ->
+            if (x in 245..275 && y in 287..317) mark else paper
+        }
+        assertTrue(original.matchesForTurn(overlaid))
+        assertTrue(original.matches(changed))
+        assertFalse(original.matchesForTurn(changed))
+    }
+
+    @Test fun coveredSamplesCannotMakeABlackFrameReadableOrMatchWithoutSharedSamples() {
+        val button = Box(210, 230, 300, 400)
+        val black = PageSignature.sample(300, 400, button) { x, y ->
+            if (button.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        val left = PageSignature.sample(300, 400, Box(0, 0, 150, 400)) { _, _ -> -1 }
+        val right = PageSignature.sample(300, 400, Box(150, 0, 300, 400)) { _, _ -> -1 }
+        assertTrue(black.isBlack)
+        assertFalse(left.matchesForTurn(black))
+        assertEquals(PageMatch.UNAVAILABLE, left.compare(right))
+        assertEquals(PageMatch.UNAVAILABLE, left.compare(right, strict = true))
+    }
+
+    @Test fun aBrightZoomWindowCannotKeepAnOtherwiseBlackPageReadable() {
+        val button = Box(230, 320, 300, 400)
+        val zoom = Box(40, 100, 160, 240)
+        val frame = PageSignature.sample(300, 400, button) { x, y ->
+            if (zoom.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        assertFalse(frame.isBlack)
+        assertTrue(frame.isBlackOutside(listOf(zoom)))
+        assertFalse(frame.isBlackOutside(listOf(Box(0, 0, 32, 32))))
+    }
+
+    @Test fun strictMatchRejectsTwoFramesWhoseSharedVisibleAreaIsBlack() {
+        val first = Box(0, 105, 90, 290)
+        val second = Box(210, 105, 300, 290)
+        fun frame(mask: Box, lit: Box) = PageSignature.sample(300, 400, mask) { x, y ->
+            if (lit.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        val a = frame(first, second)
+        val b = frame(second, first)
+        assertFalse(a.isBlack)
+        assertFalse(b.isBlack)
+        assertEquals(PageMatch.UNAVAILABLE, a.compare(b, strict = true))
+    }
+
+    @Test fun recognitionExcludesButtonForegroundWithoutDiscardingAnAdjacentBubble() {
+        val button = Box(70, 44, 108, 78)
+        val beside = Box(50, 48, 70, 70)
+        val mapping = Letterbox(120, 80, 120, 80)
+        val bubbles = extractMasks(120, 80, mapping, button) { x, y, _ ->
+            if (button.contains(x, y) || beside.contains(x, y)) 10f else -10f
+        }
+        assertEquals(listOf(beside), bubbles.map { it.bounds })
+        assertTrue(bubbles.single().mask.none { it.intersect(button) != null })
     }
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {

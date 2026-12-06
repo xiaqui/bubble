@@ -32,12 +32,25 @@ internal data class Bubble(val bounds: Box, val mask: List<Box> = listOf(bounds)
 internal fun renderedOverlayBounds(regions: List<Pair<Box, Boolean>>): List<Box> =
     regions.filter { it.second }.map { it.first }
 
+internal enum class PageMatch { SAME, CHANGED, UNAVAILABLE }
+
 /** Add larger regions first so a smaller overlapping candidate is the stable topmost target. */
 internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
     bubbles.indices.sortedWith(
         compareByDescending<Int> { bubbles[it].bounds.width * bubbles[it].bounds.height }
             .thenByDescending { it }
     )
+
+/** Split an input target around a control that must keep its original view and touch priority. */
+internal fun excluding(source: Box, blocker: Box?): List<Box> {
+    val cut = blocker?.let(source::intersect) ?: return listOf(source)
+    return listOf(
+        Box(source.left, source.top, source.right, cut.top),
+        Box(source.left, cut.bottom, source.right, source.bottom),
+        Box(source.left, cut.top, cut.left, cut.bottom),
+        Box(cut.right, cut.top, source.right, cut.bottom)
+    ).filter { it.width > 0 && it.height > 0 }
+}
 
 internal fun isTapMovement(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
     abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop
@@ -195,6 +208,8 @@ internal class ZoomModeRevision {
         return ++revision
     }
 
+    val token: Int get() = revision
+
     fun refresh(): Int = ++revision
 
     fun disable() {
@@ -212,6 +227,13 @@ internal class Letterbox(private val width: Int, private val height: Int, modelW
     private val left = (modelWidth - contentWidth) / 2
     private val top = (modelHeight - contentHeight) / 2
     val content = Box(left, top, left + contentWidth, top + contentHeight)
+
+    fun modelBounds(rect: Box): Box = Box(
+        left + floor(rect.left * contentWidth.toDouble() / width).toInt(),
+        top + floor(rect.top * contentHeight.toDouble() / height).toInt(),
+        left + ceil(rect.right * contentWidth.toDouble() / width).toInt(),
+        top + ceil(rect.bottom * contentHeight.toDouble() / height).toInt()
+    )
 
     fun source(rect: Box): Box? = rect.intersect(content)?.let {
         Box(
@@ -234,33 +256,61 @@ internal fun launcherBounds(area: Box, width: Int, height: Int, margin: Int, min
 }
 
 internal class PageSignature private constructor(
-    private val width: Int, private val height: Int, private val samples: IntArray
+    private val width: Int, private val height: Int, private val samples: IntArray,
+    val modeButton: Box?
 ) {
+    // Masked samples are never evidence that a protected or otherwise black frame is readable.
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
+    fun isBlackOutside(covered: List<Box>): Boolean {
+        if (covered.isEmpty()) return isBlack
+        var lit = 0
+        for (index in samples.indices) {
+            if (samples[index] <= 12) continue
+            val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
+            val y = coordinate(index / COLUMNS, height, ROWS, 8)
+            if (covered.none { it.contains(x, y) } && ++lit >= samples.size / 25) return false
+        }
+        return true
+    }
+
     fun matches(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
-        current != null && !current.isBlack && !current.changedFrom(this, covered)
+        compare(current, covered) == PageMatch.SAME
 
     fun matches(current: PageSignature?, covered: Box?): Boolean =
         matches(current, covered?.let(::listOf).orEmpty())
 
-    // A coordinate tap needs a stricter check than ordinary page-change monitoring.
     fun matchesForTurn(current: PageSignature?): Boolean =
-        current != null && !current.isBlack && width == current.width && height == current.height &&
-            samples.indices.all { abs(samples[it] - current.samples[it]) <= 12 }
+        compare(current, strict = true) == PageMatch.SAME
 
-    private fun changedFrom(previous: PageSignature, covered: List<Box>): Boolean {
-        if (width != previous.width || height != previous.height) return true
+    fun compare(
+        current: PageSignature?, covered: List<Box> = emptyList(), strict: Boolean = false
+    ): PageMatch {
+        if (current == null || current.isBlack || width != current.width || height != current.height)
+            return PageMatch.UNAVAILABLE
         var compared = 0
         var changed = 0
+        var previousLit = 0
+        var currentLit = 0
+        val masked = modeButton != null || current.modeButton != null
+        val threshold = if (strict) 13 else 30
         for (index in samples.indices) {
+            // Each signature omits its own button. Compare only positions visible in both frames.
+            if (samples[index] < 0 || current.samples[index] < 0) continue
             val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
             val y = coordinate(index / COLUMNS, height, ROWS, 8)
             if (covered.any { it.contains(x, y) }) continue
             compared++
-            if (abs(samples[index] - previous.samples[index]) >= 30) changed++
+            if (samples[index] > 12) previousLit++
+            if (current.samples[index] > 12) currentLit++
+            if (abs(samples[index] - current.samples[index]) >= threshold) changed++
         }
-        return compared > 0 && changed * 100 >= compared * 12
+        val blackLimit = samples.size / 25
+        val minimum = if (strict || masked && covered.isEmpty()) samples.size / 2 else blackLimit
+        if (compared < minimum || masked && (previousLit < blackLimit || currentLit < blackLimit))
+            return PageMatch.UNAVAILABLE
+        val different = if (strict) changed > 0 else changed * 100 >= compared * 12
+        return if (different) PageMatch.CHANGED else PageMatch.SAME
     }
 
     companion object {
@@ -270,12 +320,14 @@ internal class PageSignature private constructor(
             ((margin + (index + .5f) * (100 - margin * 2) / count) * size / 100)
                 .toInt().coerceIn(0, size - 1)
 
-        fun sample(width: Int, height: Int, pixel: (Int, Int) -> Int): PageSignature =
+        fun sample(
+            width: Int, height: Int, modeButton: Box? = null, pixel: (Int, Int) -> Int
+        ): PageSignature =
             PageSignature(width, height, IntArray(COLUMNS * ROWS) { index ->
                 val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
                 val y = coordinate(index / COLUMNS, height, ROWS, 8)
-                luma(pixel(x, y))
-            })
+                if (modeButton?.contains(x, y) == true) -1 else luma(pixel(x, y))
+            }, modeButton)
     }
 }
 

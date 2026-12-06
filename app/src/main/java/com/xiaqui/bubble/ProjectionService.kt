@@ -64,6 +64,8 @@ class ProjectionService : Service() {
     private val zoomMode = ZoomModeRevision()
     @Volatile private var windowGeneration = 0
     private var reading: Reading? = null
+    private var modeContentAvoid: Box? = null
+    private var bubbleVisible = false
     private var checkAfter = 0L
     @Volatile private var detector: Detector? = null // Created and closed on the worker.
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -90,6 +92,9 @@ class ProjectionService : Service() {
                 }
             } else if (!stillAtTarget(front)) {
                 stopSession()
+            } else if (!busy && zoomMode.active && !fixed && !diagnostics && modeContentAvoid != null &&
+                windows.modeLauncherBounds()?.let { it != modeContentAvoid } == true) {
+                if (bubbleVisible && reading != null) showBubble() else showModeWaiting()
             } else if (!busy && !checking && pageFollow.observes(fixed && reading != null) &&
                 SystemClock.elapsedRealtime() >= checkAfter) {
                 checkPage()
@@ -272,68 +277,111 @@ class ProjectionService : Service() {
         checking = false
         val generation = ++windowGeneration
         recycleReading()
-        window { windows.clear() }
+        modeContentAvoid = null
+        bubbleVisible = false
+        window {
+            windows.clear(keepModeLauncher = normalMode)
+            if (normalMode) addModeLauncher()
+        }
         main.postDelayed({
-            if (!accepts(generation, modeToken) || !checkSession() ||
-                !stillAtTarget(refreshForeground())) {
+            if (!accepts(generation, modeToken)) return@postDelayed
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
                 stopSession()
                 return@postDelayed
             }
             val target = checkNotNull(foreground)
             val stamp = foregroundTime
-            worker.post {
-                if (stopped) return@post
-                if (automatic) {
-                    source.request { image ->
-                        val candidate = runCatching {
-                            if (canReadFrame(target, stamp, generation, modeToken)) image?.signature() else null
-                        }.getOrNull()
-                        if (candidate == null || !pageFollow.changed(candidate)) {
-                            main.post { if (accepts(generation, modeToken)) showLauncher() }
-                        } else {
-                            worker.postDelayed({
-                                requestShot(source, started, target, stamp, candidate, generation, modeToken)
-                            }, PAGE_SETTLE_MS)
-                        }
+            if (automatic) {
+                requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
+                    if (candidate == null || !pageFollow.changed(candidate)) {
+                        showLauncher()
+                    } else {
+                        main.postDelayed({
+                            requestShot(source, started, target, stamp, candidate, generation, modeToken)
+                        }, PAGE_SETTLE_MS)
                     }
-                } else requestShot(source, started, target, stamp, generation = generation, modeToken = modeToken)
-            }
+                }
+            } else requestShot(source, started, target, stamp, null, generation, modeToken)
         }, 120)
     }
 
     private fun requestShot(
         source: CaptureFrames, started: Long, target: Foreground, stamp: Long,
-        candidate: PageSignature? = null, generation: Int, modeToken: Int?
+        candidate: PageSignature?, generation: Int, modeToken: Int?
     ) {
-        if (stopped) return
-        source.request { image ->
-            val shot = runCatching {
-                if (!accepts(generation, modeToken) ||
-                    !canReadFrame(target, stamp, generation, modeToken)) return@runCatching null
-                val arrived = SystemClock.elapsedRealtime()
-                val signature = image?.signature() ?: return@runCatching null
-                if (signature.isBlack || candidate != null && !pageFollow.ready(candidate, signature))
-                    return@runCatching null
-                Shot(image.toBitmap(), signature, arrived - started, SystemClock.elapsedRealtime() - arrived)
-            }.getOrNull()
-            // Let CaptureFrames release its current reader before analyze requests a new one.
-            worker.post {
-                if (!accepts(generation, modeToken) ||
-                    !canReadFrame(target, stamp, generation, modeToken)) shot?.bitmap?.recycle()
-                else if (shot == null) main.post {
-                    if (accepts(generation, modeToken)) {
-                        if (candidate == null) failure(R.string.capture_failed) else showLauncher()
-                    }
+        requestPageFrame(source, target, stamp, generation, modeToken, captureStarted = started) { signature, shot ->
+            if (shot == null || signature == null || candidate != null && !pageFollow.ready(candidate, signature)) {
+                shot?.bitmap?.recycle()
+                if (candidate == null) failure(R.string.capture_failed) else showLauncher()
+            } else {
+                if (modeToken != null) pageFollow.submitted(signature)
+                worker.post {
+                    analyze(shot, source, started, target, stamp,
+                        generation, modeToken, automatic = candidate != null)
                 }
-                else {
-                    if (modeToken != null) main.post {
-                        if (accepts(generation, modeToken)) {
-                            pageFollow.submitted(shot.signature)
-                            showBusyModeLauncher()
-                        }
+            }
+        }
+    }
+
+    // Take and validate the actual on-screen button position on the UI thread for each frame.
+    // A frame straddling a layout change cannot be attributed to a single mask.
+    private fun requestPageFrame(
+        source: CaptureFrames, target: Foreground, stamp: Long, generation: Int, modeToken: Int?,
+        captureStarted: Long? = null, retryLayout: Boolean = false, discard: () -> Unit = {},
+        consume: (PageSignature?, Shot?) -> Unit
+    ) {
+        if (!accepts(generation, modeToken)) {
+            discard()
+            return
+        }
+        if (!checkSession() || !stillAtTarget(refreshForeground())) {
+            discard()
+            stopSession()
+            return
+        }
+        fun unstablePlacement() {
+            if (retryLayout) {
+                main.postDelayed({
+                    requestPageFrame(source, target, stamp, generation, modeToken,
+                        captureStarted = captureStarted, discard = discard, consume = consume)
+                }, 120)
+            } else consume(null, null)
+        }
+        val placement = if (modeToken != null) windows.modeLauncherPlacement() else null
+        val modeButton = placement?.bounds
+        if (modeToken != null && (modeButton == null ||
+                modeButton.intersect(Box(0, 0, screen.width, screen.height)) != modeButton)) {
+            unstablePlacement()
+            return
+        }
+        worker.post {
+            if (!accepts(generation, modeToken)) {
+                discard()
+                return@post
+            }
+            source.request { image ->
+                val arrived = SystemClock.elapsedRealtime()
+                val signature = runCatching {
+                    if (accepts(generation, modeToken) &&
+                        canReadFrame(target, stamp, generation, modeToken)) image?.signature(modeButton) else null
+                }.getOrNull()
+                val shot = runCatching {
+                    if (captureStarted != null && image != null && signature != null && !signature.isBlack &&
+                        accepts(generation, modeToken)) {
+                        val bitmap = image.toBitmap(modeButton)
+                        Shot(bitmap, signature, arrived - captureStarted, SystemClock.elapsedRealtime() - arrived)
+                    } else null
+                }.getOrNull()
+                main.post frame@{
+                    if (!accepts(generation, modeToken)) {
+                        shot?.bitmap?.recycle()
+                        discard()
+                        return@frame
                     }
-                    analyze(shot, source, started, target, stamp, automatic = candidate != null,
-                        generation = generation, modeToken = modeToken)
+                    if (modeToken != null && windows.modeLauncherPlacement() != placement) {
+                        shot?.bitmap?.recycle()
+                        unstablePlacement()
+                    } else consume(signature, shot)
                 }
             }
         }
@@ -374,8 +422,12 @@ class ProjectionService : Service() {
 
     private fun analyze(
         shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long,
-        automatic: Boolean, generation: Int, modeToken: Int?
+        generation: Int, modeToken: Int?, automatic: Boolean
     ) {
+        if (!accepts(generation, modeToken) || !canReadFrame(target, requestStamp, generation, modeToken)) {
+            shot.bitmap.recycle()
+            return
+        }
         val result = try {
             if (fixed) {
                 val w = shot.bitmap.width
@@ -386,7 +438,7 @@ class ProjectionService : Service() {
                 val existing = detector
                 val active = existing ?: Detector(assets).also { detector = it }
                 if (stopped) null else active.detect(shot.bitmap,
-                    if (existing == null) SystemClock.elapsedRealtime() - initStart else 0)
+                    if (existing == null) SystemClock.elapsedRealtime() - initStart else 0, shot.signature.modeButton)
             }
         } catch (_: Exception) {
             null
@@ -413,42 +465,28 @@ class ProjectionService : Service() {
         }
 
         val orderStarted = SystemClock.elapsedRealtime()
-        val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height, shot.bitmap::getPixel)
+        val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height,
+            shot.signature.modeButton, shot.bitmap::getPixel)
         val verifyStarted = SystemClock.elapsedRealtime()
         val orderMs = verifyStarted - orderStarted
-        // The release button may be visible during inference. Hide it for the fresh-page check.
         main.post {
             if (!accepts(generation, modeToken)) {
                 shot.bitmap.recycle()
                 return@post
             }
-            window { windows.clear() }
-            worker.postDelayed({
-                if (!accepts(generation, modeToken)) {
+            requestPageFrame(source, target, requestStamp, generation, modeToken,
+                retryLayout = modeToken != null, discard = shot.bitmap::recycle) { current, _ ->
+                if (!checkSession() || !stillAtTarget(refreshForeground())) {
                     shot.bitmap.recycle()
-                    return@postDelayed
+                    stopSession()
+                } else if (!shot.signature.matches(current)) {
+                    shot.bitmap.recycle()
+                    showLauncher()
+                } else {
+                    showResult(shot, sorted, result, started, orderMs,
+                        SystemClock.elapsedRealtime() - verifyStarted, modeToken)
                 }
-                source.request { image ->
-                    val departed = !accepts(generation, modeToken) ||
-                        runCatching { departedSince(target, requestStamp) }.getOrDefault(true)
-                    val current = if (departed) null else runCatching { image?.signature() }.getOrNull()
-                    val samePage = shot.signature.matches(current)
-                    val verifyMs = SystemClock.elapsedRealtime() - verifyStarted
-                    main.post {
-                        if (!accepts(generation, modeToken)) {
-                            shot.bitmap.recycle()
-                        } else if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
-                            shot.bitmap.recycle()
-                            stopSession()
-                        } else if (!samePage) {
-                            shot.bitmap.recycle()
-                            showLauncher()
-                        } else {
-                            showResult(shot, sorted, result, started, orderMs, verifyMs, modeToken)
-                        }
-                    }
-                }
-            }, 120)
+            }
         }
     }
 
@@ -495,13 +533,26 @@ class ProjectionService : Service() {
             stopSession()
             return
         }
-        window {
-            windows.clear()
-            if (normalMode) {
-                windows.outsideWatcher(area) {
-                    if (reading === selected && zoomMode.active && !busy) showModeWaiting()
+        if (normalMode && windows.modeLauncherBounds() == null) {
+            window {
+                addModeLauncher()
+                windows.afterModeLauncherLayout {
+                    if (reading === selected && zoomMode.active && !busy) showBubble()
                 }
-                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
+            }
+            busy = false
+            return
+        }
+        val modeBounds = if (normalMode) windows.modeLauncherBounds() else null
+        modeContentAvoid = modeBounds
+        bubbleVisible = true
+        window {
+            if (normalMode) windows.modeOutsideWatcher(null)
+            windows.clear(keepModeLauncher = normalMode)
+            if (normalMode) {
+                windows.selectors(area, selected.selection.bubbles, modeBounds) {
+                    selectBubble(selected, it)
+                }
             } else {
                 windows.outsideWatcher(area) {
                     if (reading === selected && !busy) showLauncher()
@@ -509,7 +560,7 @@ class ProjectionService : Service() {
             }
             windows.zoom(area, selected.shot.bitmap, selected.selection.current,
                 selected.selection.hasPrevious, zoomScale, !normalMode || showControls,
-                if (normalMode) modeLauncherBounds() else null, {
+                modeBounds, {
                     selected.selection.previous()
                     showBubble()
                 }, {
@@ -527,12 +578,17 @@ class ProjectionService : Service() {
                         }
                     }
                 })
-            if (normalMode) addModeLauncher()
+            if (normalMode) {
+                addModeLauncher()
+                windows.modeOutsideWatcher {
+                    if (reading === selected && zoomMode.active && !busy) showModeWaiting()
+                }
+            }
         }
         busy = false
     }
 
-    /** Reuse the held bitmap only after an overlay-free capture proves the page is unchanged. */
+    /** Reuse the held bitmap only after a strict capture proves the unoccluded page is unchanged. */
     private fun selectBubble(selected: Reading, index: Int) {
         if (reading !== selected || !zoomMode.active || busy || index !in selected.selection.bubbles.indices)
             return
@@ -543,39 +599,31 @@ class ProjectionService : Service() {
         val generation = ++windowGeneration
         busy = true
         checking = false
-        window { windows.clear() }
+        modeContentAvoid = null
+        window { windows.clear(keepModeLauncher = true) }
         main.postDelayed({
-            if (!accepts(generation, modeToken) || !checkSession() ||
-                !stillAtTarget(refreshForeground())) {
+            if (!accepts(generation, modeToken)) return@postDelayed
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
                 stopSession()
                 return@postDelayed
             }
-            worker.post {
-                source.request { image ->
-                    val departed = !accepts(generation, modeToken) ||
-                        !canReadFrame(target, stamp, generation, modeToken)
-                    val signature = if (departed) null else runCatching { image?.signature() }.getOrNull()
-                    // Direct selection reuses old pixels, so reject even a small text-only page change.
-                    val samePage = selected.shot.signature.matchesForTurn(signature)
-                    main.post {
-                        if (!accepts(generation, modeToken)) return@post
-                        if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
-                            stopSession()
-                        } else if (reading !== selected || signature == null || signature.isBlack) {
-                            busy = false
-                            recycleReading()
-                            showModeWaiting()
-                        } else if (!samePage) {
-                            val queued = pageFollow.noteKnownChange()
-                            busy = false
-                            recycleReading()
-                            if (queued) capture(automatic = true) else showModeWaiting()
-                        } else {
-                            busy = false
-                            selected.selection.select(index)
-                            showBubble()
-                        }
-                    }
+            requestPageFrame(source, target, stamp, generation, modeToken) { signature, _ ->
+                val match = selected.shot.signature.compare(signature, strict = true)
+                if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                    stopSession()
+                } else if (reading !== selected || match == PageMatch.UNAVAILABLE) {
+                    busy = false
+                    recycleReading()
+                    showModeWaiting()
+                } else if (match == PageMatch.CHANGED) {
+                    val queued = pageFollow.noteKnownChange()
+                    busy = false
+                    recycleReading()
+                    if (queued) capture(automatic = true) else showModeWaiting()
+                } else {
+                    busy = false
+                    selected.selection.select(index)
+                    showBubble()
                 }
             }
         }, 120)
@@ -586,10 +634,25 @@ class ProjectionService : Service() {
             showLauncher(message)
             return
         }
+        if (windows.modeLauncherBounds() == null) {
+            window {
+                addModeLauncher()
+                windows.afterModeLauncherLayout {
+                    if (zoomMode.active && !busy) showModeWaiting(message)
+                }
+            }
+            return
+        }
+        val modeBounds = windows.modeLauncherBounds()
+        modeContentAvoid = modeBounds
+        bubbleVisible = false
         window {
-            windows.clear()
+            windows.modeOutsideWatcher(null)
+            windows.clear(keepModeLauncher = true)
             reading?.let { selected ->
-                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
+                windows.selectors(area, selected.selection.bubbles, modeBounds) {
+                    selectBubble(selected, it)
+                }
             }
             val edgeLauncher = !demo
             val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
@@ -603,23 +666,6 @@ class ProjectionService : Service() {
         windows.launcher(bounds, null, edgeLauncher, active = true) { releaseZoomMode() }
     }
 
-    private fun modeLauncherBounds(): Box {
-        if (demo) return launcherBounds(launcherArea(), dp(56), dp(56), dp(8), dp(48))
-        val full = launcherBounds(Box(0, 0, screen.width, screen.height),
-            dp(56), dp(56), dp(8), dp(48))
-        // Older Android versions may position the edge-anchored window inside visible bars.
-        val inset = launcherBounds(area, dp(56), dp(56), dp(8), dp(48))
-        return full.union(inset)
-    }
-
-    private fun showBusyModeLauncher() {
-        if (!zoomMode.active || fixed || diagnostics) return
-        window {
-            windows.clear()
-            addModeLauncher()
-        }
-    }
-
     private fun releaseZoomMode() {
         if (!zoomMode.active) return
         zoomMode.disable()
@@ -628,6 +674,8 @@ class ProjectionService : Service() {
         checking = false
         pageFollow.reset()
         confirmedReader = null
+        modeContentAvoid = null
+        bubbleVisible = false
         recycleReading()
         showLauncher()
     }
@@ -657,39 +705,35 @@ class ProjectionService : Service() {
 
         val source = frames ?: return
         val stamp = foregroundTime
+        val modeToken = zoomMode.refresh()
         val generation = ++windowGeneration
         val attempt = PageTurnAttempt()
         busy = true
         checking = false
-        reading = null
-        if (!selected.shot.bitmap.isRecycled) selected.shot.bitmap.recycle()
-        window { windows.clear() }
-        worker.postDelayed({
-            if (!canReadFrame(target, stamp, generation)) return@postDelayed
-            source.request { image ->
-                val current = runCatching {
-                    if (canReadFrame(target, stamp, generation)) image?.signature() else null
-                }.getOrNull()
-                main.post {
-                    if (stopped || generation != windowGeneration) return@post
-                    if (!checkSession() || !stillAtTarget(refreshForeground())) {
-                        stopSession()
-                        return@post
-                    }
-                    val valid = foreground == target && foregroundTime == stamp &&
-                        (demoToken != null || reader != null && bookWindow(target) === reader &&
-                            point == bookTapPoint())
-                    val samePage = if (demoToken != null) selected.shot.signature.matches(current)
-                        else selected.shot.signature.matchesForTurn(current)
-                    attempt.complete(samePage, valid) {
-                        if (demoToken != null) DemoActivity.turnPage(demoToken)
-                        else if (reader != null && point != null) {
-                            runCatching { BookLivePageTurnService.send(reader, area, point) }
-                        }
-                    }
-                    // Gestures and their callbacks do not advance the recognition state.
-                    showLauncher()
+        recycleReading()
+        modeContentAvoid = null
+        bubbleVisible = false
+        window { windows.clear(keepModeLauncher = true) }
+        main.postDelayed({
+            requestPageFrame(source, target, stamp, generation, modeToken) { current, _ ->
+                if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                    stopSession()
+                    return@requestPageFrame
                 }
+                val valid = foreground == target && foregroundTime == stamp &&
+                    (demoToken != null || reader != null && bookWindow(target) === reader &&
+                        point != null && point == bookTapPoint() &&
+                        current?.modeButton?.contains(point.x, point.y) == false)
+                val samePage = if (demoToken != null) selected.shot.signature.matches(current)
+                    else selected.shot.signature.matchesForTurn(current)
+                attempt.complete(samePage, valid) {
+                    if (demoToken != null) DemoActivity.turnPage(demoToken)
+                    else if (reader != null && point != null) {
+                        runCatching { BookLivePageTurnService.send(reader, area, point) }
+                    }
+                }
+                // Gestures and their callbacks do not advance the recognition state.
+                showLauncher()
             }
         }, 120)
     }
@@ -704,39 +748,30 @@ class ProjectionService : Service() {
     private fun checkPage() {
         val generation = windowGeneration
         val fixedPage = if (fixed) reading?.shot?.signature else null
-        val covered = windows.currentBounds()
-        if (covered.isEmpty()) return
+        val modeToken = if (zoomMode.active && !fixed && !diagnostics) zoomMode.token else null
+        val covered = windows.contentBounds()
+        if (covered.isEmpty() && modeToken == null) return
         val source = frames ?: return
         val consentedTarget = foreground ?: return
         val stamp = foregroundTime
         checking = true
-        worker.post {
-            if (stopped) return@post
-            source.request { image ->
-                val signature = runCatching {
-                    if (canReadFrame(consentedTarget, stamp, generation)) image?.signature() else null
-                }.getOrNull()
-                main.post complete@{
-                    if (stopped || generation != windowGeneration) return@complete
-                    checking = false
-                    if (!checkSession() || !stillAtTarget(refreshForeground())) {
-                        stopSession()
-                        return@complete
-                    }
-                    // Mask both observed positions if navigation happened while a frame was arriving.
-                    val nextCovered = windows.currentBounds()
-                    if (nextCovered.isEmpty()) return@complete
-                    val ignored = covered + nextCovered
-                    checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-                    if (fixedPage != null) {
-                        if (!fixedPage.matches(signature, ignored)) showLauncher()
-                    } else if (pageFollow.changed(signature, ignored)) {
-                        capture(automatic = true)
-                    } else if ((signature == null || signature.isBlack) && reading != null) {
-                        recycleReading()
-                        showModeWaiting()
-                    }
+        requestPageFrame(source, consentedTarget, stamp, generation, modeToken) { signature, _ ->
+            checking = false
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
+                stopSession()
+                return@requestPageFrame
+            }
+            val ignored = covered + windows.contentBounds()
+            checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
+            if (fixedPage != null) {
+                if (!fixedPage.matches(signature, ignored)) showLauncher()
+            } else if (signature == null || signature.isBlackOutside(ignored)) {
+                if (reading != null) {
+                    recycleReading()
+                    showModeWaiting()
                 }
+            } else if (pageFollow.changed(signature, ignored)) {
+                capture(automatic = true)
             }
         }
     }

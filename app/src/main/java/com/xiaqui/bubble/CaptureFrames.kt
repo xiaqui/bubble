@@ -70,7 +70,7 @@ internal class CaptureFrames(
     }
 }
 
-internal fun Image.toBitmap(): Bitmap {
+internal fun Image.toBitmap(modeButton: Box?): Bitmap {
     val plane = planes.single()
     val bytes = plane.buffer
     val row = IntArray(width)
@@ -78,15 +78,18 @@ internal fun Image.toBitmap(): Bitmap {
     val rows = RgbaRows(bytes, plane.rowStride, plane.pixelStride)
     for (y in 0 until height) {
         rows.read(y, row)
+        if (modeButton != null && y in modeButton.top until modeButton.bottom) {
+            row.fill(0xffffffff.toInt(), modeButton.left, modeButton.right)
+        }
         bitmap.setPixels(row, 0, width, 0, y, width, 1)
     }
     return bitmap
 }
 
-internal fun Image.signature(): PageSignature {
+internal fun Image.signature(modeButton: Box?): PageSignature {
     val plane = planes.single()
     val bytes = plane.buffer
-    return PageSignature.sample(width, height) { x, y ->
+    return PageSignature.sample(width, height, modeButton) { x, y ->
         rgbaAt(bytes, y * plane.rowStride + x * plane.pixelStride)
     }
 }

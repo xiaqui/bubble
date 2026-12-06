@@ -37,7 +37,7 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
         activeRun?.setTerminate(true)
     }
 
-    fun detect(page: Bitmap, modelInitMs: Long): Detection {
+    fun detect(page: Bitmap, modelInitMs: Long, modeButton: Box?): Detection {
         val begin = SystemClock.elapsedRealtime()
         val mapping = Letterbox(page.width, page.height, WIDTH, HEIGHT)
         val target = mapping.content
@@ -67,7 +67,7 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
                             val afterInference = SystemClock.elapsedRealtime()
                             if (synchronized(this) { stopping }) return Detection(emptyList())
                             val logits = (result.get(0) as OnnxTensor).floatBuffer
-                            val bubbles = extractMasks(WIDTH, HEIGHT, mapping) { x, y, channel ->
+                            val bubbles = extractMasks(WIDTH, HEIGHT, mapping, modeButton) { x, y, channel ->
                                 logits.get((y * WIDTH + x) * 3 + channel)
                             }
                             return Detection(bubbles, afterInference - start, start - begin,

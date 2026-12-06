@@ -56,6 +56,24 @@ class PageFollowTest {
         assertTrue(follow.changed(pageB, covered))
     }
 
+    @Test fun automaticStabilityCheckUsesTheButtonBoundsOfBothFrames() {
+        val follow = PageFollow().apply { submitted(pageA) }
+        val first = Box(180, 280, 240, 360)
+        val second = Box(180, 200, 240, 280)
+        val candidate = PageSignature.sample(240, 360, first) { x, y ->
+            if (second.contains(x, y)) 0xff222222.toInt() else 0xff666666.toInt()
+        }
+        val settled = PageSignature.sample(240, 360, second) { x, y ->
+            if (first.contains(x, y)) 0xffeeeeee.toInt() else 0xff666666.toInt()
+        }
+
+        assertTrue(follow.changed(candidate))
+        assertTrue(follow.ready(candidate, settled))
+        assertFalse(follow.ready(candidate, pageC))
+        follow.submitted(settled)
+        assertFalse(follow.changed(candidate))
+    }
+
     @Test fun aStableLookingIntermediateFrameCannotRestartTheSubmittedPage() {
         val follow = PageFollow()
         val candidate = frame(0xffc6c6c6.toInt())

@@ -2,14 +2,18 @@ package com.xiaqui.bubble
 
 /** Finds continuous light gutters in a small sample of the original page. */
 internal fun panelReadingOrder(
-    bubbles: List<Bubble>, width: Int, height: Int, pixel: (Int, Int) -> Int
+    bubbles: List<Bubble>, width: Int, height: Int, modeButton: Box? = null, pixel: (Int, Int) -> Int
 ): List<Bubble> {
     if (bubbles.size < 2) return bubbles
     val columns = minOf(width, 144)
     val rows = minOf(height, 144)
-    val light = BooleanArray(columns * rows) { index ->
-        luma(pixel((index % columns * width + width / 2) / columns,
-            (index / columns * height + height / 2) / rows)) >= 237
+    val light = BooleanArray(columns * rows)
+    val known = BooleanArray(light.size)
+    for (index in light.indices) {
+        val x = (index % columns * width + width / 2) / columns
+        val y = (index / columns * height + height / 2) / rows
+        known[index] = modeButton?.contains(x, y) != true
+        light[index] = known[index] && luma(pixel(x, y)) >= 237
     }
 
     fun order(group: List<Bubble>): List<Bubble> {
@@ -26,21 +30,33 @@ internal fun panelReadingOrder(
             val crossEnd = if (acrossRows) right else bottom
             if (end - start < 5 || crossEnd - crossStart < 4) return null
 
-            fun isLight(offset: Int, cross: Int): Boolean {
+            fun sampleIndex(offset: Int, cross: Int): Int {
                 val line = start + offset
-                return if (acrossRows) light[line * columns + cross] else light[cross * columns + line]
+                return if (acrossRows) line * columns + cross else cross * columns + line
             }
 
-            val lightCounts = IntArray(end - start) { offset ->
-                (crossStart until crossEnd).count { cross -> isLight(offset, cross) }
-            }
             val span = crossEnd - crossStart
+            val lineTone = IntArray(end - start) { offset ->
+                var compared = 0
+                var lit = 0
+                for (cross in crossStart until crossEnd) {
+                    val index = sampleIndex(offset, cross)
+                    if (known[index]) compared++
+                    if (light[index]) lit++
+                }
+                when {
+                    compared * 2 < span -> 0
+                    lit * 100 >= compared * 96 -> 1
+                    lit * 100 <= compared * 80 -> -1
+                    else -> 0
+                }
+            }
             val gutters = mutableListOf<IntRange>()
             var line = 0
-            while (line < lightCounts.size) {
+            while (line < lineTone.size) {
                 val first = line
-                while (line < lightCounts.size && lightCounts[line] * 100 >= span * 96) line++
-                if (line - first >= 2 && first > 0 && line < lightCounts.size)
+                while (line < lineTone.size && lineTone[line] == 1) line++
+                if (line - first >= 2 && first > 0 && line < lineTone.size)
                     gutters.add(first until line)
                 if (line == first) line++
             }
@@ -48,13 +64,16 @@ internal fun panelReadingOrder(
             val probe = maxOf(3, (end - start) / 12)
             for (gutter in gutters.sortedByDescending { it.last - it.first }) {
                 val before = (maxOf(0, gutter.first - probe) until gutter.first)
-                val after = (gutter.last + 1 until minOf(lightCounts.size, gutter.last + 1 + probe))
-                if (before.none { lightCounts[it] * 100 <= span * 80 } ||
-                    after.none { lightCounts[it] * 100 <= span * 80 }) continue
+                val after = (gutter.last + 1 until minOf(lineTone.size, gutter.last + 1 + probe))
+                if (before.none { lineTone[it] == -1 } ||
+                    after.none { lineTone[it] == -1 }) continue
                 // A dark line continuing through the gap can be the frame of a panel spanning it.
                 val crossedByFrame = (crossStart until crossEnd).any { cross ->
-                    gutter.all { !isLight(it, cross) } &&
-                        before.all { !isLight(it, cross) } && after.all { !isLight(it, cross) }
+                    fun isDark(offset: Int): Boolean {
+                        val index = sampleIndex(offset, cross)
+                        return known[index] && !light[index]
+                    }
+                    gutter.all(::isDark) && before.all(::isDark) && after.all(::isDark)
                 }
                 if (crossedByFrame) continue
                 val center = start + (gutter.first + gutter.last + 1) / 2

@@ -26,42 +26,110 @@ import android.widget.TextView
 import android.widget.LinearLayout
 
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
-    private data class WindowView(val view: View, val rendered: Boolean)
+    private enum class Role { CONTENT, MODE_LAUNCHER }
+    private data class WindowView(val view: View, val rendered: Boolean, val role: Role)
+    data class ModeLauncherPlacement(val bounds: Box, val revision: Int)
+
+    private class ModeButton(context: Context) : ImageButton(context) {
+        private var lastBounds: Box? = null
+        private var placementRevision = 0
+
+        fun placement(bounds: Box?): ModeLauncherPlacement? {
+            if (bounds != lastBounds) {
+                lastBounds = bounds
+                placementRevision++
+            }
+            return bounds?.let { ModeLauncherPlacement(it, placementRevision) }
+        }
+
+        var outside: (() -> Unit)? = null
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) outside?.invoke()
+            return super.onTouchEvent(event)
+        }
+    }
 
     private val current = mutableListOf<WindowView>()
 
-    fun clear() {
-        val views = current.toList()
-        current.clear()
-        for (entry in views.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
+    fun clear(keepModeLauncher: Boolean = false) {
+        val views = current.filter { !keepModeLauncher || it.role != Role.MODE_LAUNCHER }
+        remove(views)
     }
 
-    fun currentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
-        val view = entry.view
-        if (!view.isLaidOut || view.width == 0 || view.height == 0) return@mapNotNull null
+    private fun bounds(view: View): Box? {
+        if (!view.isAttachedToWindow || !view.isLaidOut || view.width == 0 || view.height == 0) return null
         val location = IntArray(2)
         view.getLocationOnScreen(location)
-        Box(location[0], location[1], location[0] + view.width, location[1] + view.height) to entry.rendered
+        return Box(location[0], location[1], location[0] + view.width, location[1] + view.height)
+    }
+
+    fun contentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
+        if (entry.role == Role.MODE_LAUNCHER) null
+        else bounds(entry.view)?.let { it to entry.rendered }
     })
+
+    fun modeLauncherBounds(): Box? = modeLauncherPlacement()?.bounds
+
+    fun modeLauncherPlacement(): ModeLauncherPlacement? {
+        val button = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton ?: return null
+        return button.placement(bounds(button))
+    }
+
+    fun afterModeLauncherLayout(action: () -> Unit) {
+        val view = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view ?: return
+        if (view.isLaidOut) {
+            view.post(action)
+            return
+        }
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                changed: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+            ) {
+                changed.removeOnLayoutChangeListener(this)
+                changed.post(action)
+            }
+        })
+    }
 
     fun launcher(
         area: Box, message: Int?, anchorToScreenEdge: Boolean, active: Boolean, action: () -> Unit
     ) {
         val size = context.dp(56)
+        if (active) {
+            val buttonBounds = launcherBounds(area, size, size, context.dp(8), context.dp(48))
+            if (current.none { it.role == Role.MODE_LAUNCHER }) {
+                val launch = launcherButton(active = true, action)
+                addAnchored(launch, area, buttonBounds, anchorToScreenEdge, Role.MODE_LAUNCHER)
+                // Record movement on traversals too, including a move away and back during a capture.
+                launch.viewTreeObserver.addOnPreDrawListener {
+                    modeLauncherPlacement()
+                    true
+                }
+            }
+            if (message != null) {
+                val panelBounds = launcherBounds(area, context.dp(224), context.dp(144),
+                    context.dp(8), context.dp(48)).let {
+                    Box(it.left, it.top, it.right, minOf(it.bottom, buttonBounds.top))
+                }
+                if (panelBounds.width > 0 && panelBounds.height > 0) {
+                    val panel = ScrollView(context).apply {
+                        setBackgroundColor(0xff263545.toInt())
+                        addView(TextView(context).apply {
+                            setText(message)
+                            setTextColor(Color.WHITE)
+                            setPadding(context.dp(8), context.dp(6), context.dp(12), context.dp(6))
+                        }, FrameLayout.LayoutParams(-1, -2))
+                    }
+                    addAnchored(panel, area, panelBounds, anchorToScreenEdge)
+                }
+            }
+            return
+        }
         val bounds = launcherBounds(area, if (message == null) size else context.dp(224),
             if (message == null) size else context.dp(144), context.dp(8), context.dp(48))
-        val launch = ImageButton(context).apply {
-            contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
-            val feedback = android.util.TypedValue()
-            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
-                setBackgroundResource(feedback.resourceId)
-            }
-            val padding = context.dp(4)
-            setPadding(padding, padding, padding, padding)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
-            setOnClickListener { action() }
-        }
+        val launch = launcherButton(active = false, action)
         val content = if (message == null || bounds.height <= context.dp(48)) launch
         else LinearLayout(context).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -79,12 +147,42 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 gravity = Gravity.END
             })
         }
+        addAnchored(content, area, bounds, anchorToScreenEdge)
+    }
+
+    private fun launcherButton(active: Boolean, action: () -> Unit): ImageButton {
+        val button = if (active) ModeButton(context) else ImageButton(context)
+        return button.apply {
+            contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
+            val feedback = android.util.TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
+                setBackgroundResource(feedback.resourceId)
+            }
+            val padding = context.dp(4)
+            setPadding(padding, padding, padding, padding)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
+            setOnClickListener { action() }
+        }
+    }
+
+    fun modeOutsideWatcher(dismiss: (() -> Unit)?) {
+        (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.outside = dismiss
+    }
+
+    private fun addAnchored(
+        view: View, area: Box, bounds: Box, anchorToScreenEdge: Boolean, role: Role = Role.CONTENT
+    ) {
         if (anchorToScreenEdge) {
             // Let the window manager account for visible bars without reserving space for hidden bars.
-            add(content, bounds, edgeOffset = (area.right - bounds.right) to (area.bottom - bounds.bottom))
-            return
-        }
-        add(content, bounds)
+            add(view, bounds, edgeOffset = (area.right - bounds.right) to (area.bottom - bounds.bottom),
+                role = role)
+        } else add(view, bounds, role = role)
+    }
+
+    private fun remove(entries: List<WindowView>) {
+        current.removeAll(entries.toSet())
+        for (entry in entries.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
     }
 
     fun zoom(
@@ -133,51 +231,53 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             touchable = false, watchOutside = true, rendered = false)
     }
 
-    fun selectors(area: Box, bubbles: List<Bubble>, selected: (Int) -> Unit) {
+    fun selectors(area: Box, bubbles: List<Bubble>, avoid: Box? = null, selected: (Int) -> Unit) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
-            val target = object : View(context) {
-                private val gesture = TapGestureGate(touchSlop)
-
-                override fun onTouchEvent(event: MotionEvent): Boolean {
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            gesture.down(event.x, event.y)
-                            isPressed = true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            isPressed = gesture.move(event.x, event.y)
-                        }
-                        MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
-                            gesture.pointerChanged()
-                            isPressed = false
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            val click = gesture.up(event.x, event.y)
-                            isPressed = false
-                            if (click) performClick()
-                        }
-                        MotionEvent.ACTION_CANCEL -> {
-                            gesture.cancel()
-                            isPressed = false
-                        }
-                    }
-                    return true
-                }
-
-                override fun performClick(): Boolean {
-                    super.performClick()
-                    selected(index)
-                    return true
-                }
-            }.apply {
-                contentDescription = context.getString(R.string.select_bubble, index + 1)
-                setBackgroundColor(Color.TRANSPARENT)
+            for (region in excluding(bounds, avoid)) {
+                add(selectorTarget(index, touchSlop, selected), region, rendered = false)
             }
-            add(target, bounds, rendered = false)
         }
     }
+
+    private fun selectorTarget(index: Int, touchSlop: Int, selected: (Int) -> Unit) =
+        object : View(context) {
+            private val gesture = TapGestureGate(touchSlop)
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        gesture.down(event.x, event.y)
+                        isPressed = true
+                    }
+                    MotionEvent.ACTION_MOVE -> isPressed = gesture.move(event.x, event.y)
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                        gesture.pointerChanged()
+                        isPressed = false
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val click = gesture.up(event.x, event.y)
+                        isPressed = false
+                        if (click) performClick()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        gesture.cancel()
+                        isPressed = false
+                    }
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean {
+                super.performClick()
+                selected(index)
+                return true
+            }
+        }.apply {
+            contentDescription = context.getString(R.string.select_bubble, index + 1)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
 
     fun outlines(area: Box, bubbles: List<Bubble>): TextView {
         val drawing = object : View(context) {
@@ -221,7 +321,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     private fun add(
         view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false,
         rendered: Boolean = true,
-        edgeOffset: Pair<Int, Int>? = null
+        edgeOffset: Pair<Int, Int>? = null,
+        role: Role = Role.CONTENT
     ) {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
@@ -229,7 +330,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val layoutFlags = if (edgeOffset == null) WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN else 0
         val touchFlags = (if (!touchable) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
-            (if (watchOutside) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0)
+            (if (watchOutside || role == Role.MODE_LAUNCHER)
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0)
         val params = WindowManager.LayoutParams(
             box.width, box.height, type,
             flags or layoutFlags or touchFlags,
@@ -259,7 +361,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             if (!touchable) alpha = .65f
         }
         manager.addView(view, params)
-        current.add(WindowView(view, rendered))
+        current.add(WindowView(view, rendered, role))
     }
 
     private fun button(label: Int, action: () -> Unit) = Button(context).apply {
