@@ -33,6 +33,7 @@ internal fun Context.hasUsageAccess(): Boolean =
 class MainActivity : Activity() {
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
+    private lateinit var showControls: CheckBox
     private lateinit var zoom: Spinner
     private var bookTurn: CheckBox? = null
 
@@ -73,6 +74,15 @@ class MainActivity : Activity() {
         }
         controls.addView(fixed)
         controls.addView(diagnostic)
+        showControls = CheckBox(this).apply {
+            id = R.id.show_controls_checkbox
+            setText(R.string.show_controls)
+            isChecked = preferences.getBoolean(SHOW_CONTROLS, false)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putBoolean(SHOW_CONTROLS, checked).apply()
+            }
+        }
+        controls.addView(showControls)
         controls.addView(TextView(this).apply {
             setText(R.string.zoom_setting)
             labelFor = R.id.zoom_level
@@ -146,6 +156,7 @@ class MainActivity : Activity() {
             .putExtra(ProjectionService.FIXED, fixed.isChecked)
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
             .putExtra(ProjectionService.ZOOM_LEVEL, ZoomLevels.index(zoom.selectedItemPosition))
+            .putExtra(ProjectionService.SHOW_CONTROLS, showControls.isChecked)
             .putExtra(ProjectionService.BOOK_TURN, !demo && bookTurn?.isChecked == true)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         if (demo) startActivity(Intent(this, DemoActivity::class.java)) else moveTaskToBack(true)
@@ -155,5 +166,6 @@ class MainActivity : Activity() {
         const val READER = 1
         const val DEMO = 2
         const val ZOOM_LEVEL = "zoom_level"
+        const val SHOW_CONTROLS = "show_controls"
     }
 }

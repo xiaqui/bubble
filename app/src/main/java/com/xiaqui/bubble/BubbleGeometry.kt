@@ -29,6 +29,13 @@ internal data class Box(val left: Int, val top: Int, val right: Int, val bottom:
 
 internal data class Bubble(val bounds: Box, val mask: List<Box> = listOf(bounds))
 
+/** Add larger regions first so a smaller overlapping candidate is the stable topmost target. */
+internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
+    bubbles.indices.sortedWith(
+        compareByDescending<Int> { bubbles[it].bounds.width * bubbles[it].bounds.height }
+            .thenByDescending { it }
+    )
+
 internal fun readingOrder(bubbles: List<Bubble>): List<Bubble> {
     val remaining = bubbles.sortedWith(compareBy({ it.bounds.top }, { -it.bounds.right })).toMutableList()
     val ordered = ArrayList<Bubble>(remaining.size)
@@ -95,14 +102,41 @@ internal fun zoomPlacement(
 
 internal class BubbleSelection(val bubbles: List<Bubble>) {
     private var index = 0
+    val currentIndex: Int get() = index
     val current: Bubble get() = bubbles[index]
     val hasPrevious: Boolean get() = index > 0
     fun previous() { if (hasPrevious) index-- }
+    fun select(selected: Int): Boolean {
+        if (selected !in bubbles.indices || selected == index) return false
+        index = selected
+        return true
+    }
     fun next(): Boolean {
         if (index >= bubbles.lastIndex) return false
         index++
         return true
     }
+}
+
+/** Invalidates delayed recognition results when zoom mode is released or restarted. */
+internal class ZoomModeRevision {
+    private var revision = 0
+    var active = false
+        private set
+
+    fun enable(): Int {
+        active = true
+        return ++revision
+    }
+
+    fun refresh(): Int = ++revision
+
+    fun disable() {
+        active = false
+        revision++
+    }
+
+    fun accepts(token: Int): Boolean = active && token == revision
 }
 
 internal class Letterbox(private val width: Int, private val height: Int, modelWidth: Int, modelHeight: Int) {
@@ -138,22 +172,25 @@ internal class PageSignature private constructor(
 ) {
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
-    fun matches(current: PageSignature?, covered: Box? = null): Boolean =
+    fun matches(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
         current != null && !current.isBlack && !current.changedFrom(this, covered)
+
+    fun matches(current: PageSignature?, covered: Box?): Boolean =
+        matches(current, covered?.let(::listOf).orEmpty())
 
     // A coordinate tap needs a stricter check than ordinary page-change monitoring.
     fun matchesForTurn(current: PageSignature?): Boolean =
         current != null && !current.isBlack && width == current.width && height == current.height &&
             samples.indices.all { abs(samples[it] - current.samples[it]) <= 12 }
 
-    private fun changedFrom(previous: PageSignature, covered: Box?): Boolean {
+    private fun changedFrom(previous: PageSignature, covered: List<Box>): Boolean {
         if (width != previous.width || height != previous.height) return true
         var compared = 0
         var changed = 0
         for (index in samples.indices) {
             val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
             val y = coordinate(index / COLUMNS, height, ROWS, 8)
-            if (covered?.contains(x, y) == true) continue
+            if (covered.any { it.contains(x, y) }) continue
             compared++
             if (abs(samples[index] - previous.samples[index]) >= 30) changed++
         }

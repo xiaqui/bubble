@@ -16,8 +16,11 @@ internal class PageFollow {
         submitted = page
     }
 
-    fun changed(current: PageSignature?, covered: Box? = null): Boolean =
+    fun changed(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
         current != null && !current.isBlack && submitted?.matches(current, covered) == false
+
+    fun changed(current: PageSignature?, covered: Box?): Boolean =
+        changed(current, covered?.let(::listOf).orEmpty())
 
     fun ready(candidate: PageSignature, current: PageSignature?): Boolean =
         changed(candidate) && candidate.matches(current) && changed(current)

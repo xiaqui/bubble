@@ -49,6 +49,52 @@ class BubbleGeometryTest {
         assertTrue(selection.next())
         assertFalse(selection.next())
         assertEquals(lowerRight, selection.current)
+        assertTrue(selection.select(0))
+        assertEquals(upperRight, selection.current)
+        assertFalse(selection.select(0))
+        assertFalse(selection.select(99))
+    }
+
+    @Test fun controlsOffUsesNoFooterOrMinimumControlWidth() {
+        val source = Box(180, 80, 220, 220)
+        val placement = zoomPlacement(source, Box(0, 0, 400, 600), 0, 0, 3f)
+        assertEquals(placement.imageBounds, placement.window)
+        assertEquals(0, placement.controls.height)
+        assertEquals(placement.imageBounds.width, placement.controls.width)
+    }
+
+    @Test fun smallerOverlappingBubblesReceiveTouchPriority() {
+        val large = Bubble(Box(0, 0, 100, 100))
+        val smallLater = Bubble(Box(20, 20, 60, 60))
+        val smallEarlier = Bubble(Box(30, 30, 70, 70))
+        assertEquals(listOf(0, 2, 1), bubbleTouchOrder(listOf(large, smallLater, smallEarlier)))
+    }
+
+    @Test fun zoomModeRejectsResultsAfterReleaseOrRestart() {
+        val mode = ZoomModeRevision()
+        val first = mode.enable()
+        assertTrue(mode.accepts(first))
+        val refresh = mode.refresh()
+        assertFalse(mode.accepts(first))
+        assertTrue(mode.accepts(refresh))
+        mode.disable()
+        assertFalse(mode.accepts(refresh))
+        val restarted = mode.enable()
+        assertTrue(mode.accepts(restarted))
+        assertFalse(mode.accepts(refresh))
+    }
+
+    @Test fun pageChangeMasksSeparateOverlayWindowsWithoutMaskingTheGap() {
+        val original = PageSignature.sample(300, 400) { _, _ -> 0xffeeeeee.toInt() }
+        val overlays = listOf(Box(0, 0, 70, 80), Box(230, 320, 300, 400))
+        val onlyOverlays = PageSignature.sample(300, 400) { x, y ->
+            if (overlays.any { it.contains(x, y) }) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+        val changedGap = PageSignature.sample(300, 400) { x, y ->
+            if (x in 100 until 200 && y in 120 until 280) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+        assertTrue(original.matches(onlyOverlays, overlays))
+        assertFalse(original.matches(changedGap, overlays))
     }
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
