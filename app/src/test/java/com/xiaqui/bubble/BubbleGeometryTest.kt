@@ -96,6 +96,24 @@ class BubbleGeometryTest {
         assertFalse(isTapMovement(0f, -9f, 8))
     }
 
+    @Test fun selectorTapGateRejectsDragCancelAndMultiplePointers() {
+        val tap = TapGestureGate(8)
+        tap.down(10f, 20f)
+        assertTrue(tap.up(15f, 26f))
+
+        tap.down(10f, 20f)
+        assertFalse(tap.move(19f, 20f))
+        assertFalse(tap.up(10f, 20f))
+
+        tap.down(10f, 20f)
+        tap.pointerChanged()
+        assertFalse(tap.up(10f, 20f))
+
+        tap.down(10f, 20f)
+        tap.cancel()
+        assertFalse(tap.up(10f, 20f))
+    }
+
     @Test fun zoomModeRejectsResultsAfterReleaseOrRestart() {
         val mode = ZoomModeRevision()
         val first = mode.enable()

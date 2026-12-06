@@ -561,10 +561,15 @@ class ProjectionService : Service() {
                         if (!accepts(generation, modeToken)) return@post
                         if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
                             stopSession()
-                        } else if (reading !== selected || !samePage) {
+                        } else if (reading !== selected || signature == null || signature.isBlack) {
                             busy = false
                             recycleReading()
                             showModeWaiting()
+                        } else if (!samePage) {
+                            val queued = pageFollow.noteKnownChange()
+                            busy = false
+                            recycleReading()
+                            if (queued) capture(automatic = true) else showModeWaiting()
                         } else {
                             busy = false
                             selected.selection.select(index)

@@ -42,6 +42,38 @@ internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
 internal fun isTapMovement(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
     abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop
 
+internal class TapGestureGate(private val touchSlop: Int) {
+    private var downX = 0f
+    private var downY = 0f
+    var active = false
+        private set
+
+    fun down(x: Float, y: Float) {
+        downX = x
+        downY = y
+        active = true
+    }
+
+    fun move(x: Float, y: Float): Boolean {
+        active = active && isTapMovement(x - downX, y - downY, touchSlop)
+        return active
+    }
+
+    fun pointerChanged() {
+        active = false
+    }
+
+    fun cancel() {
+        active = false
+    }
+
+    fun up(x: Float, y: Float): Boolean {
+        val click = move(x, y)
+        active = false
+        return click
+    }
+}
+
 internal fun readingOrder(bubbles: List<Bubble>): List<Bubble> {
     val remaining = bubbles.sortedWith(compareBy({ it.bounds.top }, { -it.bounds.right })).toMutableList()
     val ordered = ArrayList<Bubble>(remaining.size)

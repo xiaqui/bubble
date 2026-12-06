@@ -3,6 +3,7 @@ package com.xiaqui.bubble
 /** Tracks the last page submitted for recognition, including a page with no detections. */
 internal class PageFollow {
     @Volatile private var submitted: PageSignature? = null
+    @Volatile private var knownChangePending = false
 
     val active: Boolean get() = submitted != null
 
@@ -10,14 +11,24 @@ internal class PageFollow {
 
     fun reset() {
         submitted = null
+        knownChangePending = false
     }
 
     fun submitted(page: PageSignature) {
         submitted = page
+        knownChangePending = false
+    }
+
+    /** Carries a valid strict mismatch into the ordinary two-frame stability check. */
+    fun noteKnownChange(): Boolean {
+        if (submitted == null) return false
+        knownChangePending = true
+        return true
     }
 
     fun changed(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
-        current != null && !current.isBlack && submitted?.matches(current, covered) == false
+        current != null && !current.isBlack &&
+            (knownChangePending || submitted?.matches(current, covered) == false)
 
     fun changed(current: PageSignature?, covered: Box?): Boolean =
         changed(current, covered?.let(::listOf).orEmpty())

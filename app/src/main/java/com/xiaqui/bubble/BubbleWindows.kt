@@ -138,30 +138,28 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
             val target = object : View(context) {
-                private var downX = 0f
-                private var downY = 0f
-                private var tap = false
+                private val gesture = TapGestureGate(touchSlop)
 
                 override fun onTouchEvent(event: MotionEvent): Boolean {
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            downX = event.x
-                            downY = event.y
-                            tap = true
+                            gesture.down(event.x, event.y)
                             isPressed = true
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            tap = tap && isTapMovement(event.x - downX, event.y - downY, touchSlop)
-                            isPressed = tap
+                            isPressed = gesture.move(event.x, event.y)
+                        }
+                        MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                            gesture.pointerChanged()
+                            isPressed = false
                         }
                         MotionEvent.ACTION_UP -> {
-                            val click = tap && isTapMovement(event.x - downX, event.y - downY, touchSlop)
-                            tap = false
+                            val click = gesture.up(event.x, event.y)
                             isPressed = false
                             if (click) performClick()
                         }
                         MotionEvent.ACTION_CANCEL -> {
-                            tap = false
+                            gesture.cancel()
                             isPressed = false
                         }
                     }
