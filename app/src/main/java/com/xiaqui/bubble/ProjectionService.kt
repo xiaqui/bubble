@@ -62,9 +62,8 @@ class ProjectionService : Service() {
     private var checking = false
     private val pageFollow = PageFollow()
     private val zoomMode = ZoomModeRevision()
-    private var windowGeneration = 0
+    @Volatile private var windowGeneration = 0
     private var reading: Reading? = null
-    private var bubbleDisplayRevision = 0
     private var checkAfter = 0L
     @Volatile private var detector: Detector? = null // Created and closed on the worker.
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -245,7 +244,7 @@ class ProjectionService : Service() {
             return
         }
         recycleReading()
-        val edgeLauncher = message == null && !demo && !fixed && !diagnostics
+        val edgeLauncher = !demo && !fixed && !diagnostics
         val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
         window {
             windows.clear()
@@ -287,7 +286,7 @@ class ProjectionService : Service() {
                 if (automatic) {
                     source.request { image ->
                         val candidate = runCatching {
-                            if (canReadFrame(target, stamp)) image?.signature() else null
+                            if (canReadFrame(target, stamp, generation, modeToken)) image?.signature() else null
                         }.getOrNull()
                         if (candidate == null || !pageFollow.changed(candidate)) {
                             main.post { if (accepts(generation, modeToken)) showLauncher() }
@@ -309,7 +308,8 @@ class ProjectionService : Service() {
         if (stopped) return
         source.request { image ->
             val shot = runCatching {
-                if (!accepts(generation, modeToken) || !canReadFrame(target, stamp)) return@runCatching null
+                if (!accepts(generation, modeToken) ||
+                    !canReadFrame(target, stamp, generation, modeToken)) return@runCatching null
                 val arrived = SystemClock.elapsedRealtime()
                 val signature = image?.signature() ?: return@runCatching null
                 if (signature.isBlack || candidate != null && !pageFollow.ready(candidate, signature))
@@ -318,16 +318,19 @@ class ProjectionService : Service() {
             }.getOrNull()
             // Let CaptureFrames release its current reader before analyze requests a new one.
             worker.post {
-                if (!accepts(generation, modeToken) || !canReadFrame(target, stamp)) shot?.bitmap?.recycle()
+                if (!accepts(generation, modeToken) ||
+                    !canReadFrame(target, stamp, generation, modeToken)) shot?.bitmap?.recycle()
                 else if (shot == null) main.post {
                     if (accepts(generation, modeToken)) {
                         if (candidate == null) failure(R.string.capture_failed) else showLauncher()
                     }
                 }
                 else {
-                    if (!fixed && !diagnostics) pageFollow.submitted(shot.signature)
                     if (modeToken != null) main.post {
-                        if (accepts(generation, modeToken)) showBusyModeLauncher()
+                        if (accepts(generation, modeToken)) {
+                            pageFollow.submitted(shot.signature)
+                            showBusyModeLauncher()
+                        }
                     }
                     analyze(shot, source, started, target, stamp, automatic = candidate != null,
                         generation = generation, modeToken = modeToken)
@@ -336,10 +339,12 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun canReadFrame(target: Foreground, stamp: Long): Boolean {
+    private fun canReadFrame(
+        target: Foreground, stamp: Long, generation: Int, modeToken: Int? = null
+    ): Boolean {
         if (stopped) return false
         if (!runCatching { departedSince(target, stamp) }.getOrDefault(true)) return true
-        main.post { stopSession() }
+        main.post { if (accepts(generation, modeToken)) stopSession() }
         return false
     }
 
@@ -391,7 +396,9 @@ class ProjectionService : Service() {
         if (!accepts(generation, modeToken) ||
             runCatching { departedSince(target, requestStamp) }.getOrDefault(true)) {
             shot.bitmap.recycle()
-            if (!stopped && accepts(generation, modeToken)) main.post { stopSession() }
+            if (!stopped && accepts(generation, modeToken)) main.post {
+                if (accepts(generation, modeToken)) stopSession()
+            }
             return
         }
         if (result == null || result.bubbles.isEmpty()) {
@@ -478,7 +485,6 @@ class ProjectionService : Service() {
 
     private fun showBubble() {
         val selected = reading ?: return
-        val displayRevision = ++bubbleDisplayRevision
         val normalMode = !fixed && !diagnostics
         if (normalMode && !zoomMode.active) {
             recycleReading()
@@ -492,15 +498,18 @@ class ProjectionService : Service() {
         window {
             windows.clear()
             if (normalMode) {
-                windows.selectors(area, selected.selection.bubbles) { index ->
-                    if (reading === selected && zoomMode.active && !busy) {
-                        selected.selection.select(index)
-                        showBubble()
-                    }
+                windows.outsideWatcher(area) {
+                    if (reading === selected && zoomMode.active && !busy) showModeWaiting()
+                }
+                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
+            } else {
+                windows.outsideWatcher(area) {
+                    if (reading === selected && !busy) showLauncher()
                 }
             }
             windows.zoom(area, selected.shot.bitmap, selected.selection.current,
-                selected.selection.hasPrevious, zoomScale, !normalMode || showControls, {
+                selected.selection.hasPrevious, zoomScale, !normalMode || showControls,
+                if (normalMode) modeLauncherBounds() else null, {
                     selected.selection.previous()
                     showBubble()
                 }, {
@@ -517,16 +526,53 @@ class ProjectionService : Service() {
                             showLauncher()
                         }
                     }
-                }, {
-                    main.postDelayed({
-                        if (reading === selected && !busy && bubbleDisplayRevision == displayRevision) {
-                            if (normalMode && zoomMode.active) showModeWaiting() else if (!normalMode) showLauncher()
-                        }
-                    }, 160)
                 })
             if (normalMode) addModeLauncher()
         }
         busy = false
+    }
+
+    /** Reuse the held bitmap only after an overlay-free capture proves the page is unchanged. */
+    private fun selectBubble(selected: Reading, index: Int) {
+        if (reading !== selected || !zoomMode.active || busy || index !in selected.selection.bubbles.indices)
+            return
+        val source = frames ?: return
+        val target = foreground ?: return
+        val stamp = foregroundTime
+        val modeToken = zoomMode.refresh()
+        val generation = ++windowGeneration
+        busy = true
+        checking = false
+        window { windows.clear() }
+        main.postDelayed({
+            if (!accepts(generation, modeToken) || !checkSession() ||
+                !stillAtTarget(refreshForeground())) {
+                stopSession()
+                return@postDelayed
+            }
+            worker.post {
+                source.request { image ->
+                    val departed = !accepts(generation, modeToken) ||
+                        !canReadFrame(target, stamp, generation, modeToken)
+                    val signature = if (departed) null else runCatching { image?.signature() }.getOrNull()
+                    val samePage = selected.shot.signature.matches(signature)
+                    main.post {
+                        if (!accepts(generation, modeToken)) return@post
+                        if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
+                            stopSession()
+                        } else if (reading !== selected || !samePage) {
+                            busy = false
+                            recycleReading()
+                            showModeWaiting()
+                        } else {
+                            busy = false
+                            selected.selection.select(index)
+                            showBubble()
+                        }
+                    }
+                }
+            }
+        }, 120)
     }
 
     private fun showModeWaiting(message: Int? = null) {
@@ -537,14 +583,9 @@ class ProjectionService : Service() {
         window {
             windows.clear()
             reading?.let { selected ->
-                windows.selectors(area, selected.selection.bubbles) { index ->
-                    if (reading === selected && zoomMode.active && !busy) {
-                        selected.selection.select(index)
-                        showBubble()
-                    }
-                }
+                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
             }
-            val edgeLauncher = message == null && !demo
+            val edgeLauncher = !demo
             val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
             windows.launcher(bounds, message, edgeLauncher, active = true) { releaseZoomMode() }
         }
@@ -554,6 +595,15 @@ class ProjectionService : Service() {
         val edgeLauncher = !demo
         val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
         windows.launcher(bounds, null, edgeLauncher, active = true) { releaseZoomMode() }
+    }
+
+    private fun modeLauncherBounds(): Box {
+        if (demo) return launcherBounds(launcherArea(), dp(56), dp(56), dp(8), dp(48))
+        val full = launcherBounds(Box(0, 0, screen.width, screen.height),
+            dp(56), dp(56), dp(8), dp(48))
+        // Older Android versions may position the edge-anchored window inside visible bars.
+        val inset = launcherBounds(area, dp(56), dp(56), dp(8), dp(48))
+        return full.union(inset)
     }
 
     private fun showBusyModeLauncher() {
@@ -567,7 +617,6 @@ class ProjectionService : Service() {
     private fun releaseZoomMode() {
         if (!zoomMode.active) return
         zoomMode.disable()
-        bubbleDisplayRevision++
         windowGeneration++
         busy = false
         checking = false
@@ -580,7 +629,6 @@ class ProjectionService : Service() {
     private fun recycleReading() {
         val previous = reading ?: return
         reading = null
-        bubbleDisplayRevision++
         if (!previous.shot.bitmap.isRecycled) previous.shot.bitmap.recycle()
     }
 
@@ -611,10 +659,10 @@ class ProjectionService : Service() {
         if (!selected.shot.bitmap.isRecycled) selected.shot.bitmap.recycle()
         window { windows.clear() }
         worker.postDelayed({
-            if (!canReadFrame(target, stamp)) return@postDelayed
+            if (!canReadFrame(target, stamp, generation)) return@postDelayed
             source.request { image ->
                 val current = runCatching {
-                    if (canReadFrame(target, stamp)) image?.signature() else null
+                    if (canReadFrame(target, stamp, generation)) image?.signature() else null
                 }.getOrNull()
                 main.post {
                     if (stopped || generation != windowGeneration) return@post
@@ -660,7 +708,7 @@ class ProjectionService : Service() {
             if (stopped) return@post
             source.request { image ->
                 val signature = runCatching {
-                    if (canReadFrame(consentedTarget, stamp)) image?.signature() else null
+                    if (canReadFrame(consentedTarget, stamp, generation)) image?.signature() else null
                 }.getOrNull()
                 main.post complete@{
                     if (stopped || generation != windowGeneration) return@complete
@@ -679,7 +727,8 @@ class ProjectionService : Service() {
                     } else if (pageFollow.changed(signature, ignored)) {
                         capture(automatic = true)
                     } else if ((signature == null || signature.isBlack) && reading != null) {
-                        showLauncher()
+                        recycleReading()
+                        showModeWaiting()
                     }
                 }
             }

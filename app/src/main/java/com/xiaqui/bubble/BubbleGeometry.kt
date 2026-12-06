@@ -29,6 +29,9 @@ internal data class Box(val left: Int, val top: Int, val right: Int, val bottom:
 
 internal data class Bubble(val bounds: Box, val mask: List<Box> = listOf(bounds))
 
+internal fun renderedOverlayBounds(regions: List<Pair<Box, Boolean>>): List<Box> =
+    regions.filter { it.second }.map { it.first }
+
 /** Add larger regions first so a smaller overlapping candidate is the stable topmost target. */
 internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
     bubbles.indices.sortedWith(
@@ -70,6 +73,34 @@ internal data class ImageRect(val left: Float, val top: Float, val right: Float,
 internal data class ZoomPlacement(val image: ImageRect, val controls: Box, val scale: Float) {
     val imageBounds = image.enclosingBox()
     val window = imageBounds.union(controls)
+
+    fun moved(dx: Int, dy: Int) = ZoomPlacement(
+        ImageRect(image.left + dx, image.top + dy, image.right + dx, image.bottom + dy),
+        Box(controls.left + dx, controls.top + dy, controls.right + dx, controls.bottom + dy),
+        scale
+    )
+}
+
+/** Keep the zoom window out from under the always-available mode-release button. */
+internal fun avoidOverlap(placement: ZoomPlacement, view: Box, avoid: Box?): ZoomPlacement {
+    if (avoid == null || placement.window.intersect(avoid) == null) return placement
+    val window = placement.window
+    val left = avoid.left - window.right
+    if (window.left + left >= view.left) return placement.moved(left, 0)
+    val up = avoid.top - window.bottom
+    if (window.top + up >= view.top) return placement.moved(0, up)
+    return placement
+}
+
+internal fun zoomPlacementAvoiding(
+    source: Box, view: Box, footer: Int, minWidth: Int, requestedScale: Float, avoid: Box?
+): ZoomPlacement {
+    val moved = avoidOverlap(zoomPlacement(source, view, footer, minWidth, requestedScale), view, avoid)
+    if (avoid == null || moved.window.intersect(avoid) == null) return moved
+    val above = Box(view.left, view.top, view.right, minOf(view.bottom, avoid.top))
+    if (above.height > footer) return zoomPlacement(source, above, footer, minWidth, requestedScale)
+    val left = Box(view.left, view.top, minOf(view.right, avoid.left), view.bottom)
+    return if (left.width > 0) zoomPlacement(source, left, footer, minWidth, requestedScale) else moved
 }
 
 internal fun zoomPlacement(
@@ -120,8 +151,8 @@ internal class BubbleSelection(val bubbles: List<Bubble>) {
 
 /** Invalidates delayed recognition results when zoom mode is released or restarted. */
 internal class ZoomModeRevision {
-    private var revision = 0
-    var active = false
+    @Volatile private var revision = 0
+    @Volatile var active = false
         private set
 
     fun enable(): Int {

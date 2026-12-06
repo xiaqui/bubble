@@ -63,6 +63,29 @@ class BubbleGeometryTest {
         assertEquals(placement.imageBounds.width, placement.controls.width)
     }
 
+    @Test fun transparentInputTargetsAreNotMaskedFromPageSignatures() {
+        val zoom = Box(10, 20, 90, 140)
+        val selector = Box(120, 160, 180, 240)
+        val watcher = Box(0, 0, 1, 1)
+        assertEquals(listOf(zoom), renderedOverlayBounds(listOf(
+            zoom to true, selector to false, watcher to false
+        )))
+    }
+
+    @Test fun releaseButtonAvoidanceMovesZoomWithoutLeavingTheViewport() {
+        val view = Box(0, 0, 400, 600)
+        val blocker = Box(336, 536, 392, 592)
+        val original = zoomPlacement(Box(350, 500, 390, 570), view, 0, 0, 1.75f)
+        val moved = avoidOverlap(original, view, blocker)
+        assertNull(moved.window.intersect(blocker))
+        assertEquals(moved.window, moved.window.intersect(view))
+        assertEquals(original.scale, moved.scale, 0f)
+
+        val full = zoomPlacementAvoiding(Box(0, 0, 400, 600), view, 0, 0, 3f, blocker)
+        assertNull(full.window.intersect(blocker))
+        assertEquals(full.window, full.window.intersect(view))
+    }
+
     @Test fun smallerOverlappingBubblesReceiveTouchPriority() {
         val large = Bubble(Box(0, 0, 100, 100))
         val smallLater = Bubble(Box(20, 20, 60, 60))
