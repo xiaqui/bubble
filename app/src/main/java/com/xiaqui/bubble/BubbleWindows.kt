@@ -28,7 +28,20 @@ import android.widget.LinearLayout
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
     private enum class Role { CONTENT, MODE_LAUNCHER }
     private data class WindowView(val view: View, val rendered: Boolean, val role: Role)
+    data class ModeLauncherPlacement(val bounds: Box, val revision: Int)
+
     private class ModeButton(context: Context) : ImageButton(context) {
+        private var lastBounds: Box? = null
+        private var placementRevision = 0
+
+        fun placement(bounds: Box?): ModeLauncherPlacement? {
+            if (bounds != lastBounds) {
+                lastBounds = bounds
+                placementRevision++
+            }
+            return bounds?.let { ModeLauncherPlacement(it, placementRevision) }
+        }
+
         var outside: (() -> Unit)? = null
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -45,18 +58,23 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     private fun bounds(view: View): Box? {
-        if (!view.isLaidOut || view.width == 0 || view.height == 0) return null
+        if (!view.isAttachedToWindow || !view.isLaidOut || view.width == 0 || view.height == 0) return null
         val location = IntArray(2)
         view.getLocationOnScreen(location)
         return Box(location[0], location[1], location[0] + view.width, location[1] + view.height)
     }
 
-    fun currentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
-        bounds(entry.view)?.let { it to entry.rendered }
+    fun contentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
+        if (entry.role == Role.MODE_LAUNCHER) null
+        else bounds(entry.view)?.let { it to entry.rendered }
     })
 
-    fun modeLauncherBounds(): Box? =
-        current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view?.let(::bounds)
+    fun modeLauncherBounds(): Box? = modeLauncherPlacement()?.bounds
+
+    fun modeLauncherPlacement(): ModeLauncherPlacement? {
+        val button = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton ?: return null
+        return button.placement(bounds(button))
+    }
 
     fun afterModeLauncherLayout(action: () -> Unit) {
         val view = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view ?: return
@@ -84,6 +102,11 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             if (current.none { it.role == Role.MODE_LAUNCHER }) {
                 val launch = launcherButton(active = true, action)
                 addAnchored(launch, area, buttonBounds, anchorToScreenEdge, Role.MODE_LAUNCHER)
+                // Record movement on traversals too, including a move away and back during a capture.
+                launch.viewTreeObserver.addOnPreDrawListener {
+                    modeLauncherPlacement()
+                    true
+                }
             }
             if (message != null) {
                 val panelBounds = launcherBounds(area, context.dp(224), context.dp(144),

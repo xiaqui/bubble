@@ -28,7 +28,9 @@ internal class PageFollow {
 
     fun changed(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
         current != null && !current.isBlack &&
-            (knownChangePending || submitted?.matches(current, covered) == false)
+            submitted?.compare(current, covered)?.let { match ->
+                match == PageMatch.CHANGED || knownChangePending && match == PageMatch.SAME
+            } == true
 
     fun changed(current: PageSignature?, covered: Box?): Boolean =
         changed(current, covered?.let(::listOf).orEmpty())

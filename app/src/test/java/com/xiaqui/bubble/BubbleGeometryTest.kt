@@ -154,12 +154,45 @@ class BubbleGeometryTest {
         assertFalse(original.matches(changedGap, overlays))
     }
 
-    @Test fun maskedPageCheckRequestsCleanFrameOnlyWhenHiddenSamplesCanChangeTheDecision() {
-        assertEquals(MaskedPageMatch.SAME, maskedPageMatch(total = 1280, excluded = 8, changed = 0))
-        assertEquals(MaskedPageMatch.NEEDS_CLEAN_FRAME,
-            maskedPageMatch(total = 1280, excluded = 8, changed = 152))
-        assertEquals(MaskedPageMatch.CHANGED,
-            maskedPageMatch(total = 1280, excluded = 8, changed = 154))
+    @Test fun persistentButtonMasksEachFrameWithoutHidingChangesBetweenPositions() {
+        val previous = Box(230, 320, 285, 380)
+        val moved = Box(230, 225, 285, 285)
+        val paper = 0xffeeeeee.toInt()
+        val mark = 0xffcccccc.toInt()
+        val original = PageSignature.sample(300, 400, previous) { _, _ -> paper }
+        val overlaid = PageSignature.sample(300, 400, moved) { x, y ->
+            if (previous.contains(x, y) || moved.contains(x, y)) mark else paper
+        }
+        val changed = PageSignature.sample(300, 400, moved) { x, y ->
+            if (x in 245..275 && y in 287..317) mark else paper
+        }
+        assertTrue(original.matchesForTurn(overlaid))
+        assertTrue(original.matches(changed))
+        assertFalse(original.matchesForTurn(changed))
+    }
+
+    @Test fun coveredSamplesCannotMakeABlackFrameReadableOrMatchWithoutSharedSamples() {
+        val button = Box(210, 230, 300, 400)
+        val black = PageSignature.sample(300, 400, button) { x, y ->
+            if (button.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        val left = PageSignature.sample(300, 400, Box(0, 0, 150, 400)) { _, _ -> -1 }
+        val right = PageSignature.sample(300, 400, Box(150, 0, 300, 400)) { _, _ -> -1 }
+        assertTrue(black.isBlack)
+        assertFalse(left.matchesForTurn(black))
+        assertEquals(PageMatch.UNAVAILABLE, left.compare(right))
+        assertEquals(PageMatch.UNAVAILABLE, left.compare(right, strict = true))
+    }
+
+    @Test fun recognitionExcludesButtonForegroundWithoutDiscardingAnAdjacentBubble() {
+        val button = Box(70, 44, 108, 78)
+        val beside = Box(50, 48, 70, 70)
+        val mapping = Letterbox(120, 80, 120, 80)
+        val bubbles = extractMasks(120, 80, mapping, button) { x, y, _ ->
+            if (button.contains(x, y) || beside.contains(x, y)) 10f else -10f
+        }
+        assertEquals(listOf(beside), bubbles.map { it.bounds })
+        assertTrue(bubbles.single().mask.none { it.intersect(button) != null })
     }
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
