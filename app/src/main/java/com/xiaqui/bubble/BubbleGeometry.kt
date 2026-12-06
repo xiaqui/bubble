@@ -262,6 +262,18 @@ internal class PageSignature private constructor(
     // Masked samples are never evidence that a protected or otherwise black frame is readable.
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
+    fun isBlackOutside(covered: List<Box>): Boolean {
+        if (covered.isEmpty()) return isBlack
+        var lit = 0
+        for (index in samples.indices) {
+            if (samples[index] <= 12) continue
+            val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
+            val y = coordinate(index / COLUMNS, height, ROWS, 8)
+            if (covered.none { it.contains(x, y) } && ++lit >= samples.size / 25) return false
+        }
+        return true
+    }
+
     fun matches(current: PageSignature?, covered: List<Box> = emptyList()): Boolean =
         compare(current, covered) == PageMatch.SAME
 

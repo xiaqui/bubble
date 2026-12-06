@@ -765,11 +765,13 @@ class ProjectionService : Service() {
             checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
             if (fixedPage != null) {
                 if (!fixedPage.matches(signature, ignored)) showLauncher()
+            } else if (signature == null || signature.isBlackOutside(ignored)) {
+                if (reading != null) {
+                    recycleReading()
+                    showModeWaiting()
+                }
             } else if (pageFollow.changed(signature, ignored)) {
                 capture(automatic = true)
-            } else if ((signature == null || signature.isBlack) && reading != null) {
-                recycleReading()
-                showModeWaiting()
             }
         }
     }

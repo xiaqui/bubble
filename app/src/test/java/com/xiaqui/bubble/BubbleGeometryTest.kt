@@ -184,6 +184,17 @@ class BubbleGeometryTest {
         assertEquals(PageMatch.UNAVAILABLE, left.compare(right, strict = true))
     }
 
+    @Test fun aBrightZoomWindowCannotKeepAnOtherwiseBlackPageReadable() {
+        val button = Box(230, 320, 300, 400)
+        val zoom = Box(40, 100, 160, 240)
+        val frame = PageSignature.sample(300, 400, button) { x, y ->
+            if (zoom.contains(x, y)) -1 else 0xff000000.toInt()
+        }
+        assertFalse(frame.isBlack)
+        assertTrue(frame.isBlackOutside(listOf(zoom)))
+        assertFalse(frame.isBlackOutside(listOf(Box(0, 0, 32, 32))))
+    }
+
     @Test fun strictMatchRejectsTwoFramesWhoseSharedVisibleAreaIsBlack() {
         val first = Box(0, 105, 90, 290)
         val second = Box(210, 105, 300, 290)
