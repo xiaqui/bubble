@@ -97,7 +97,6 @@ internal class BubbleSelection(val bubbles: List<Bubble>) {
     private var index = 0
     val current: Bubble get() = bubbles[index]
     val hasPrevious: Boolean get() = index > 0
-    val isLast: Boolean get() = index == bubbles.lastIndex
     fun previous() { if (hasPrevious) index-- }
     fun next(): Boolean {
         if (index >= bubbles.lastIndex) return false
@@ -124,27 +123,37 @@ internal class Letterbox(private val width: Int, private val height: Int, modelW
     }
 }
 
+/** Absolute launcher bounds, also used to mask the overlay during page-change detection. */
+internal fun launcherBounds(area: Box, width: Int, height: Int, margin: Int, minTarget: Int): Box {
+    val insetX = margin.coerceAtMost((area.width - minTarget).coerceAtLeast(0) / 2)
+    val insetY = margin.coerceAtMost((area.height - minTarget).coerceAtLeast(0) / 2)
+    val right = area.right - insetX
+    val bottom = area.bottom - insetY
+    return Box(right - width.coerceAtMost(area.width - 2 * insetX),
+        bottom - height.coerceAtMost(area.height - 2 * insetY), right, bottom)
+}
+
 internal class PageSignature private constructor(
     private val width: Int, private val height: Int, private val samples: IntArray
 ) {
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
-    fun matches(current: PageSignature?, covered: Box? = null, guide: Box? = null): Boolean =
-        current != null && !current.isBlack && !current.changedFrom(this, covered, guide)
+    fun matches(current: PageSignature?, covered: Box? = null): Boolean =
+        current != null && !current.isBlack && !current.changedFrom(this, covered)
 
     // A coordinate tap needs a stricter check than ordinary page-change monitoring.
     fun matchesForTurn(current: PageSignature?): Boolean =
         current != null && !current.isBlack && width == current.width && height == current.height &&
             samples.indices.all { abs(samples[it] - current.samples[it]) <= 12 }
 
-    private fun changedFrom(previous: PageSignature, covered: Box?, guide: Box?): Boolean {
+    private fun changedFrom(previous: PageSignature, covered: Box?): Boolean {
         if (width != previous.width || height != previous.height) return true
         var compared = 0
         var changed = 0
         for (index in samples.indices) {
             val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
             val y = coordinate(index / COLUMNS, height, ROWS, 8)
-            if (covered?.contains(x, y) == true || guide?.contains(x, y) == true) continue
+            if (covered?.contains(x, y) == true) continue
             compared++
             if (abs(samples[index] - previous.samples[index]) >= 30) changed++
         }
