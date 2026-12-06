@@ -29,11 +29,10 @@
     <string name="book_turn_settings">ページ送りの許可・解除を開く</string>
     <string name="book_turn_explanation">ブックライブの最終吹き出しを押したときに、読書画面を1回だけタップします。使う場合は許可して、実際の読書画面で最初に「拡大」を押してください。Androidの許可画面に表示される画面取得権限は、窓の位置と前面状態の確認に使います。画面の文字や入力履歴は読み取りません。設定からいつでも解除できます。</string>
     <string name="legacy_next_guide">次ページ\nここを押す</string>
-    <string name="probe_explanation">Android 6の試験です。読書画面で「ページ送り確認」を押した場合だけ、ブックライブが公開する水平スクロールの有無を確認します。本文や入力は読みません。</string>
+    <string name="probe_explanation">Android 6の試験です。読書画面で「ページ送り確認」を押した場合だけ、ブックライブが公開するスクロールなどの操作を確認します。本文や入力は読みません。</string>
     <string name="probe_opt_in">この読書セッションでページ送りを試験する</string>
     <string name="probe_check">ページ送り確認（試験）</string>
     <string name="probe_unknown">試験対象を確認できません。許可を確認し、読書画面を全画面で開いてください。</string>
-    <string name="probe_none">安全に試せる読書用スクロールを一意に確認できません。</string>
     <string name="probe_one_candidate">読書用スクロール候補1件</string>
     <string name="probe_try_left">左スクロールを1回試す</string>
     <string name="probe_try_right">右スクロールを1回試す</string>
@@ -41,4 +40,13 @@
     <string name="probe_accepted">操作が受理されました。実際のページ移動は画面で確認してください。</string>
     <string name="probe_rejected">ページ送り操作が拒否されました。</string>
     <string name="probe_stale">画面または試験条件が変わりました。操作は実行されませんでした。</string>
+    <string name="probe_no_root">読書窓の探索を開始できません。</string>
+    <string name="probe_incomplete">探索を完了できませんでした。以下は途中集計です。</string>
+    <string name="probe_no_actions">対象のスクロール・クリック操作は見つかりませんでした。</string>
+    <string name="probe_no_horizontal">左右スクロールは見つかりませんでした。</string>
+    <string name="probe_class_mismatch">左右操作のビューが既知の読書ビューと一致しません。</string>
+    <string name="probe_too_small">既知の読書ビューに左右操作がありますが、表示範囲が不足しています。</string>
+    <string name="probe_multiple">試験候補が複数あります。</string>
+    <string name="probe_group">%1$s・%2$s\n操作ID %3$d・%4$d件</string>
+    <string name="probe_omitted">表示枠外の操作 %1$d件</string>
 </resources>

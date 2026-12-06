@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.LinearLayout
 
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
@@ -57,7 +58,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     fun launcher(area: Box, message: Int?, probe: (() -> Unit)? = null, action: () -> Unit): Box {
         if (probe != null) {
             val actions = listOf(R.string.zoom to action, R.string.probe_check to probe)
-            return readerControls(area, message, actions)
+            return readerControls(area, message?.let { context.getText(it) }, actions)
         }
         val width = context.dp(if (message == null) 64 else 200).coerceAtMost(area.width)
         val height = context.dp(if (message == null) 52 else 112).coerceAtMost(area.height)
@@ -79,14 +80,13 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     fun readerControls(
-        area: Box, message: Int?, actions: List<Pair<Int, () -> Unit>>, cancel: (() -> Unit)? = null
+        area: Box, detail: CharSequence?, actions: List<Pair<Int, () -> Unit>>, cancel: (() -> Unit)? = null
     ): Box {
-        val width = context.dp(208).coerceAtMost(area.width)
-        val rows = actions.size + if (message == null) 0 else 1
-        val height = context.dp(54 * rows).coerceAtMost(area.height)
+        val width = context.dp(if (detail == null) 208 else 272).coerceAtMost(area.width)
+        val height = context.dp(if (detail == null) 54 * actions.size else 300).coerceAtMost(area.height)
         val top = area.centerY - height / 2
         val bounds = Box(area.right - width, top, area.right, top + height)
-        val panel = object : LinearLayout(context) {
+        val panel = object : ScrollView(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && cancel != null) {
                     cancel()
@@ -95,18 +95,21 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            orientation = LinearLayout.VERTICAL
-            if (message != null) addView(TextView(context).apply {
-                setText(message)
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setBackgroundColor(0xff263545.toInt())
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
-            for ((label, action) in actions) {
-                addView(button(label, action).apply {
-                    filterTouchesWhenObscured = true
-                }, LinearLayout.LayoutParams(-1, 0, 1f))
-            }
+            setBackgroundColor(0xff263545.toInt())
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                if (detail != null) addView(TextView(context).apply {
+                    text = detail
+                    setTextColor(Color.WHITE)
+                    setPadding(context.dp(12), context.dp(8), context.dp(16), context.dp(8))
+                }, LinearLayout.LayoutParams(-1, -2))
+                for ((label, action) in actions) {
+                    addView(button(label, action).apply {
+                        filterTouchesWhenObscured = true
+                        minimumHeight = context.dp(54)
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+            }, ScrollView.LayoutParams(-1, -2))
         }
         add(panel, bounds, watchOutside = cancel != null)
         return bounds

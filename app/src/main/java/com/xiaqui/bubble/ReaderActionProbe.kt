@@ -8,7 +8,72 @@ internal data class ReaderActionCandidate(
     val directions: Set<ReaderDirection>
 )
 
-internal data class ReaderActionProbeResult(val knownWindow: Boolean, val candidate: ReaderActionCandidate? = null)
+internal enum class ProbeReason {
+    WINDOW, ROOT, INCOMPLETE, NO_ACTIONS, NO_HORIZONTAL, CLASS, AREA, MULTIPLE, UNIQUE
+}
+
+internal data class ProbeGroup(val type: String, val area: String, val action: Int)
+
+internal data class ReaderActionProbeResult(
+    val reason: ProbeReason, val candidate: ReaderActionCandidate? = null,
+    val groups: Map<ProbeGroup, Int> = emptyMap(), val omitted: Int = 0
+)
+
+internal class ReaderProbeSummary(private val usable: Box) {
+    private val groups = linkedMapOf<ProbeGroup, Int>()
+    private val selection = ReaderActionSelection()
+    private var omitted = 0
+    private var horizontal = false
+    private var readerClass = false
+    private var multiple = false
+
+    // Only these platform operation IDs are included in the summary.
+    fun record(pkg: String, type: String?, bounds: Box, ids: List<Int>, dirs: Set<ReaderDirection>): ReaderActionCandidate? {
+        val size = bounds.intersect(usable)
+        val extent = when {
+            size == null -> "領域外"
+            readerSized(size, usable) -> "読書領域大"
+            else -> "部分領域"
+        }
+        val className = type?.takeIf { it.length <= 120 && CLASS_NAME.matches(it) }
+        val label = className?.substringAfterLast('.') ?: "不明"
+        val category = if (className?.startsWith("android.") == true ||
+            className?.startsWith("androidx.") == true) "標準" else "独自・不明"
+        val actions = ids.filter { it in REPORTED_IDS }.toSet()
+        for (action in actions) {
+            val key = ProbeGroup("$label ($category)", extent, action)
+            val count = groups[key]
+            if (count != null || groups.size < 16) groups[key] = (count ?: 0) + 1 else omitted++
+        }
+        if (dirs.isEmpty()) return null
+        horizontal = true
+        if (!knownReaderClass(type)) return null
+        readerClass = true
+        return readerActionCandidate(pkg, type, bounds, usable, dirs)?.also {
+            if (!selection.add(it)) multiple = true
+        }
+    }
+
+    fun result(complete: Boolean): ReaderActionProbeResult {
+        val candidate = selection.unique.takeIf { complete }
+        val reason = when {
+            !complete -> ProbeReason.INCOMPLETE
+            multiple -> ProbeReason.MULTIPLE
+            candidate != null -> ProbeReason.UNIQUE
+            groups.isEmpty() -> ProbeReason.NO_ACTIONS
+            !horizontal -> ProbeReason.NO_HORIZONTAL
+            !readerClass -> ProbeReason.CLASS
+            else -> ProbeReason.AREA
+        }
+        return ReaderActionProbeResult(reason, candidate, groups.toMap(), omitted)
+    }
+
+    private companion object {
+        val CLASS_NAME = Regex("[A-Za-z_][A-Za-z0-9_.$]*")
+        // ACTION_CLICK, SCROLL_FORWARD/BACKWARD and directional SCROLL_UP/LEFT/DOWN/RIGHT.
+        val REPORTED_IDS = setOf(16, 4096, 8192, 16908344, 16908345, 16908346, 16908347)
+    }
+}
 
 internal class ReaderActionSelection {
     private var first: ReaderActionCandidate? = null
@@ -26,15 +91,23 @@ internal class ReaderActionSelection {
     }
 }
 
-/** Inspect only reader view types identified in the BookLive 3.3.0 APK. */
+private val READER_CLASSES = setOf("PageScrollView", "AbsViewPager", "PagerSurfaceView")
+
+private fun knownReaderClass(type: String?): Boolean =
+    type?.substringAfterLast('.')?.let { it in READER_CLASSES } == true
+
+private fun readerSized(bounds: Box, area: Box): Boolean =
+    bounds.width >= area.width * 4 / 5 && bounds.height >= area.height / 2
+
+/** Strict criterion for the existing one-shot trial. */
 internal fun readerActionCandidate(
     pkg: String, className: String?, bounds: Box, area: Box, directions: Set<ReaderDirection>
 ): ReaderActionCandidate? {
     if (pkg !in BOOKLIVE_PACKAGES || className == null ||
-        className.substringAfterLast('.') !in setOf("PageScrollView", "AbsViewPager", "PagerSurfaceView") ||
+        !knownReaderClass(className) ||
         directions.isEmpty()) return null
     val visible = bounds.intersect(area) ?: return null
-    if (visible.width < area.width * 4 / 5 || visible.height < area.height / 2) return null
+    if (!readerSized(visible, area)) return null
     return ReaderActionCandidate(className, bounds, directions)
 }
 

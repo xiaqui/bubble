@@ -90,17 +90,18 @@ class BookLivePageTurnService : AccessibilityService() {
 
     @Suppress("DEPRECATION")
     private fun inspectProbe(
-        expected: ReaderWindow, area: Box, use: (ReaderActionCandidate, AccessibilityNodeInfo) -> Unit
-    ): Boolean {
-        if (probeWindow(expected.pkg, expected.activity) !== expected) return false
+        expected: ReaderWindow, area: Box, use: ((ReaderActionCandidate, AccessibilityNodeInfo) -> Unit)? = null
+    ): ReaderActionProbeResult {
+        if (probeWindow(expected.pkg, expected.activity) !== expected)
+            return ReaderActionProbeResult(ProbeReason.WINDOW)
         val endedBy = SystemClock.elapsedRealtime() + 500
         val interactive = windows
         try {
-            if (!probeWindowIsClear(expected, area, interactive)) return false
+            if (!probeWindowIsClear(expected, area, interactive)) return ReaderActionProbeResult(ProbeReason.WINDOW)
             val rect = Rect()
-            val root = interactive.first { it.id == expected.windowId }.root ?: return false
+            val root = interactive.first { it.id == expected.windowId }.root ?: return ReaderActionProbeResult(ProbeReason.ROOT)
             var remaining = 256
-            val selection = ReaderActionSelection()
+            val summary = ReaderProbeSummary(area)
             var source: AccessibilityNodeInfo? = null
             fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
                 if (--remaining < 0 || depth > 32 || SystemClock.elapsedRealtime() > endedBy ||
@@ -109,17 +110,14 @@ class BookLivePageTurnService : AccessibilityService() {
                 if (!node.isVisibleToUser) return true
                 if (node.isEnabled) {
                     node.getBoundsInScreen(rect)
-                    val directions = node.actionList.mapNotNull { action ->
-                        ReaderDirection.entries.firstOrNull { it.actionId() == action.id }
-                    }.toSet()
-                    val candidate = readerActionCandidate(expected.pkg, node.className?.toString(),
-                        Box(rect.left, rect.top, rect.right, rect.bottom), area, directions)
-                    if (candidate != null) {
-                        if (!selection.add(candidate)) return false
-                        source = AccessibilityNodeInfo.obtain(node)
-                    }
+                    val ids = node.actionList.map { it.id }
+                    val directions = ReaderDirection.entries.filter { it.actionId() in ids }.toSet()
+                    val candidate = summary.record(expected.pkg, node.className?.toString(),
+                        Box(rect.left, rect.top, rect.right, rect.bottom), ids, directions)
+                    if (candidate != null && source == null && use != null) source = AccessibilityNodeInfo.obtain(node)
                 }
                 for (i in 0 until node.childCount) {
+                    if (remaining == 0 || depth >= 32 || SystemClock.elapsedRealtime() > endedBy) return false
                     val child = node.getChild(i) ?: return false
                     try {
                         if (!visit(child, depth + 1)) return false
@@ -130,11 +128,16 @@ class BookLivePageTurnService : AccessibilityService() {
                 return true
             }
             try {
-                if (!visit(root, 0) || SystemClock.elapsedRealtime() > endedBy) return true
-                val candidate = selection.unique
+                val complete = try {
+                    visit(root, 0) && SystemClock.elapsedRealtime() <= endedBy
+                } catch (_: RuntimeException) {
+                    false
+                }
+                val result = summary.result(complete)
+                val candidate = result.candidate
                 val node = source
-                if (candidate != null && node != null) use(candidate, node)
-                return true
+                if (candidate != null && node != null) use?.invoke(candidate, node)
+                return result
             } finally {
                 root.recycle()
                 source?.recycle()
@@ -176,10 +179,8 @@ class BookLivePageTurnService : AccessibilityService() {
         }
 
         fun probe(expected: ReaderWindow, area: Box): ReaderActionProbeResult {
-            val service = active ?: return ReaderActionProbeResult(false)
-            var candidate: ReaderActionCandidate? = null
-            val known = service.inspectProbe(expected, area) { action, _ -> candidate = action }
-            return ReaderActionProbeResult(known, candidate)
+            val service = active ?: return ReaderActionProbeResult(ProbeReason.WINDOW)
+            return service.inspectProbe(expected, area)
         }
 
         fun runProbe(

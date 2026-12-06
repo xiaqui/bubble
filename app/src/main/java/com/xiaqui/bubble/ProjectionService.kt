@@ -50,6 +50,7 @@ class ProjectionService : Service() {
     private var bookTurn = false
     private var readerProbe = false
     private var probeTrial: ReaderActionTrial? = null
+    private var probeResultWindow: ReaderWindow? = null
     private var confirmedReader: ReaderWindow? = null
     private var legacyReader: Foreground? = null
     private var legacyReaderTime = 0L
@@ -100,8 +101,8 @@ class ProjectionService : Service() {
                     displayedGuide = null
                     window { windows.clearPageGuide() }
                 }
-                val trial = probeTrial
-                if (trial != null && probeWindow(front) !== trial.reader) showLauncher(R.string.probe_unknown)
+                val resultWindow = probeResultWindow
+                if (resultWindow != null && probeWindow(front) !== resultWindow) showLauncher(R.string.probe_unknown)
                 if (!stopped && !busy && !checking && pageFollow.observes(fixed && reading != null) &&
                     SystemClock.elapsedRealtime() >= checkAfter) {
                     checkPage()
@@ -251,6 +252,7 @@ class ProjectionService : Service() {
         if (stopped) return
         reading = null
         probeTrial = null
+        probeResultWindow = null
         displayedGuide = null
         windowGeneration++
         busy = false
@@ -268,6 +270,7 @@ class ProjectionService : Service() {
         }
         val source = frames ?: return
         probeTrial = null
+        probeResultWindow = null
         if (!automatic && bookTurn) {
             val target = checkNotNull(foreground)
             // A manual zoom with the opt-in checked confirms the current reading window.
@@ -517,29 +520,57 @@ class ProjectionService : Service() {
             val valid = page != null && !page.isBlack && probeWindow(foreground) === reader
             val result = if (valid) runCatching { BookLivePageTurnService.probe(reader, area) }.getOrNull()
                 else null
-            val candidate = result?.candidate
-            if (page != null && candidate != null && stillCurrent()) {
-                showProbeTrial(ReaderActionTrial(reader, page, candidate))
+            if (page != null && result != null && stillCurrent() && probeWindow(foreground) === reader) {
+                showProbeResult(reader, page, result)
             } else {
-                showLauncher(if (result?.knownWindow == true) R.string.probe_none else R.string.probe_unknown)
+                showLauncher(R.string.probe_unknown)
             }
         }
     }
 
-    private fun showProbeTrial(trial: ReaderActionTrial) {
+    private fun showProbeResult(reader: ReaderWindow, page: PageSignature, result: ReaderActionProbeResult) {
+        val trial = result.candidate?.let { ReaderActionTrial(reader, page, it) }
         probeTrial = trial
+        probeResultWindow = reader
         busy = false
         checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-        val cancel = { if (probeTrial === trial) showLauncher() }
-        val actions = trial.candidate.directions.map { direction ->
-            val label = when (direction) {
-                ReaderDirection.LEFT -> R.string.probe_try_left
-                ReaderDirection.RIGHT -> R.string.probe_try_right
+        val generation = windowGeneration
+        val cancel = { if (windowGeneration == generation) showLauncher() }
+        val actions = mutableListOf<Pair<Int, () -> Unit>>()
+        if (trial != null) {
+            for (direction in trial.candidate.directions) {
+                val label = when (direction) {
+                    ReaderDirection.LEFT -> R.string.probe_try_left
+                    ReaderDirection.RIGHT -> R.string.probe_try_right
+                }
+                actions.add(label to { runReaderAction(trial, direction) })
             }
-            label to { runReaderAction(trial, direction) }
-        } + (R.string.probe_cancel to cancel)
+        }
+        actions.add(R.string.probe_cancel to cancel)
         window {
-            displayedAt = windows.readerControls(area, R.string.probe_one_candidate, actions, cancel)
+            displayedAt = windows.readerControls(area, probeDetail(result), actions, cancel)
+        }
+    }
+
+    private fun probeDetail(result: ReaderActionProbeResult): String = buildString {
+        append(getString(when (result.reason) {
+            ProbeReason.WINDOW -> R.string.probe_unknown
+            ProbeReason.ROOT -> R.string.probe_no_root
+            ProbeReason.INCOMPLETE -> R.string.probe_incomplete
+            ProbeReason.NO_ACTIONS -> R.string.probe_no_actions
+            ProbeReason.NO_HORIZONTAL -> R.string.probe_no_horizontal
+            ProbeReason.CLASS -> R.string.probe_class_mismatch
+            ProbeReason.AREA -> R.string.probe_too_small
+            ProbeReason.MULTIPLE -> R.string.probe_multiple
+            ProbeReason.UNIQUE -> R.string.probe_one_candidate
+        }))
+        for ((group, count) in result.groups) {
+            append('\n')
+            append(getString(R.string.probe_group, group.type, group.area, group.action, count))
+        }
+        if (result.omitted > 0) {
+            append('\n')
+            append(getString(R.string.probe_omitted, result.omitted))
         }
     }
 
@@ -555,6 +586,7 @@ class ProjectionService : Service() {
             return
         }
         probeTrial = null
+        probeResultWindow = null
         withProbePage(target) { page, stillCurrent ->
             val accepted = trial.run(page, probeWindow(foreground), direction) { candidate, chosenDirection ->
                 runCatching {
