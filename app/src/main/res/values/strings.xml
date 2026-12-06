@@ -22,6 +22,8 @@
     <string name="detector_failed">吹き出し認識を開始できませんでした。固定領域モードで投影を確認できます</string>
     <string name="timing_detail">検出 %1$d件 ・ PSS %11$d MiB\n取得 %2$d ・ 画素変換 %3$d ・ 前処理 %4$d ms\nモデル初期化 %5$d ・ ONNX %6$d ・ マスク %7$d ms\n読み順 %8$d ・ 再照合 %9$d ・ 表示要求まで %10$d ms</string>
     <string name="zoom_setting">吹き出しの拡大率</string>
+    <string name="show_controls">操作ボタンを表示（次へ／前へ／解除）</string>
+    <string name="select_bubble">吹き出し %1$d</string>
     <string name="zoom_factor">%1$s倍</string>
     <string name="demo_next">模擬ページを送る</string>
     <bool name="book_turn_supported">false</bool>

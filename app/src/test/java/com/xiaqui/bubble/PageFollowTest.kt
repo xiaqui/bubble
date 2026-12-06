@@ -99,4 +99,35 @@ class PageFollowTest {
         follow.submitted(pageC)
         assertTrue(follow.ready(pageA, pageA))
     }
+
+    @Test fun strictDirectSelectionMismatchIsRecognizedOnceAfterStableFrames() {
+        val old = PageSignature.sample(200, 300) { _, _ -> 0xffeeeeee.toInt() }
+        val smallChange = PageSignature.sample(200, 300) { x, y ->
+            if (x < 40 && y < 100) 0xff777777.toInt() else 0xffeeeeee.toInt()
+        }
+        val follow = PageFollow().apply { submitted(old) }
+
+        assertTrue(old.matches(smallChange))
+        assertFalse(old.matchesForTurn(smallChange))
+        assertFalse(follow.changed(smallChange))
+        assertTrue(follow.noteKnownChange())
+        assertTrue(follow.changed(smallChange))
+        assertTrue(follow.ready(smallChange, smallChange))
+
+        follow.submitted(smallChange)
+        assertFalse(follow.changed(smallChange))
+        assertFalse(follow.ready(smallChange, smallChange))
+    }
+
+    @Test fun strictMismatchDoesNotTreatMissingOrBlackFramesAsStablePages() {
+        val follow = PageFollow().apply { submitted(pageA) }
+        assertTrue(follow.noteKnownChange())
+        assertFalse(follow.changed(null))
+        assertFalse(follow.changed(black))
+        assertFalse(follow.ready(pageB, null))
+        assertFalse(follow.ready(pageB, black))
+        follow.reset()
+        assertFalse(follow.noteKnownChange())
+        assertFalse(follow.ready(pageB, pageB))
+    }
 }

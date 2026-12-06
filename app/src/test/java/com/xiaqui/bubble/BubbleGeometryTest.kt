@@ -49,6 +49,96 @@ class BubbleGeometryTest {
         assertTrue(selection.next())
         assertFalse(selection.next())
         assertEquals(lowerRight, selection.current)
+        assertTrue(selection.select(0))
+        assertEquals(upperRight, selection.current)
+        assertFalse(selection.select(0))
+        assertFalse(selection.select(99))
+    }
+
+    @Test fun controlsOffUsesNoFooterOrMinimumControlWidth() {
+        val source = Box(180, 80, 220, 220)
+        val placement = zoomPlacement(source, Box(0, 0, 400, 600), 0, 0, 3f)
+        assertEquals(placement.imageBounds, placement.window)
+        assertEquals(0, placement.controls.height)
+        assertEquals(placement.imageBounds.width, placement.controls.width)
+    }
+
+    @Test fun transparentInputTargetsAreNotMaskedFromPageSignatures() {
+        val zoom = Box(10, 20, 90, 140)
+        val selector = Box(120, 160, 180, 240)
+        val watcher = Box(0, 0, 1, 1)
+        assertEquals(listOf(zoom), renderedOverlayBounds(listOf(
+            zoom to true, selector to false, watcher to false
+        )))
+    }
+
+    @Test fun releaseButtonAvoidanceMovesZoomWithoutLeavingTheViewport() {
+        val view = Box(0, 0, 400, 600)
+        val blocker = Box(336, 536, 392, 592)
+        val original = zoomPlacement(Box(350, 500, 390, 570), view, 0, 0, 1.75f)
+        val moved = avoidOverlap(original, view, blocker)
+        assertNull(moved.window.intersect(blocker))
+        assertEquals(moved.window, moved.window.intersect(view))
+        assertEquals(original.scale, moved.scale, 0f)
+
+        val full = zoomPlacementAvoiding(Box(0, 0, 400, 600), view, 0, 0, 3f, blocker)
+        assertNull(full.window.intersect(blocker))
+        assertEquals(full.window, full.window.intersect(view))
+    }
+
+    @Test fun smallerOverlappingBubblesReceiveTouchPriority() {
+        val large = Bubble(Box(0, 0, 100, 100))
+        val smallLater = Bubble(Box(20, 20, 60, 60))
+        val smallEarlier = Bubble(Box(30, 30, 70, 70))
+        assertEquals(listOf(0, 2, 1), bubbleTouchOrder(listOf(large, smallLater, smallEarlier)))
+        assertTrue(isTapMovement(5f, -6f, 8))
+        assertFalse(isTapMovement(9f, 0f, 8))
+        assertFalse(isTapMovement(0f, -9f, 8))
+    }
+
+    @Test fun selectorTapGateRejectsDragCancelAndMultiplePointers() {
+        val tap = TapGestureGate(8)
+        tap.down(10f, 20f)
+        assertTrue(tap.up(15f, 26f))
+
+        tap.down(10f, 20f)
+        assertFalse(tap.move(19f, 20f))
+        assertFalse(tap.up(10f, 20f))
+
+        tap.down(10f, 20f)
+        tap.pointerChanged()
+        assertFalse(tap.up(10f, 20f))
+
+        tap.down(10f, 20f)
+        tap.cancel()
+        assertFalse(tap.up(10f, 20f))
+    }
+
+    @Test fun zoomModeRejectsResultsAfterReleaseOrRestart() {
+        val mode = ZoomModeRevision()
+        val first = mode.enable()
+        assertTrue(mode.accepts(first))
+        val refresh = mode.refresh()
+        assertFalse(mode.accepts(first))
+        assertTrue(mode.accepts(refresh))
+        mode.disable()
+        assertFalse(mode.accepts(refresh))
+        val restarted = mode.enable()
+        assertTrue(mode.accepts(restarted))
+        assertFalse(mode.accepts(refresh))
+    }
+
+    @Test fun pageChangeMasksSeparateOverlayWindowsWithoutMaskingTheGap() {
+        val original = PageSignature.sample(300, 400) { _, _ -> 0xffeeeeee.toInt() }
+        val overlays = listOf(Box(0, 0, 70, 80), Box(230, 320, 300, 400))
+        val onlyOverlays = PageSignature.sample(300, 400) { x, y ->
+            if (overlays.any { it.contains(x, y) }) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+        val changedGap = PageSignature.sample(300, 400) { x, y ->
+            if (x in 100 until 200 && y in 120 until 280) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+        assertTrue(original.matches(onlyOverlays, overlays))
+        assertFalse(original.matches(changedGap, overlays))
     }
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
@@ -97,6 +187,15 @@ class BubbleGeometryTest {
         assertFalse(original.matches(null))
         assertFalse(original.matches(black))
         assertFalse(original.matches(resized))
+    }
+
+    @Test fun directSelectionRejectsSmallTextOnlyPageChanges() {
+        val original = PageSignature.sample(200, 300) { _, _ -> 0xffeeeeee.toInt() }
+        val smallChange = PageSignature.sample(200, 300) { x, y ->
+            if (x < 40 && y < 100) 0xff777777.toInt() else 0xffeeeeee.toInt()
+        }
+        assertTrue(original.matches(smallChange))
+        assertFalse(original.matchesForTurn(smallChange))
     }
 
     @Test fun supportedZoomStepsAndInvalidStoredValues() {
