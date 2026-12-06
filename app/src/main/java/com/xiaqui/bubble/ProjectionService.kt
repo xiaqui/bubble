@@ -238,7 +238,7 @@ class ProjectionService : Service() {
         busy = false
         checking = false
         checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-        window { displayedAt = windows.launcher(area, message) { capture() } }
+        window { displayedAt = windows.launcher(launcherArea(), message) { capture() } }
     }
 
     private fun capture(automatic: Boolean = false) {
@@ -613,6 +613,24 @@ class ProjectionService : Service() {
         val display = manager.defaultDisplay
         val metrics = DisplayMetrics().also(display::getRealMetrics)
         return Screen(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, display.rotation)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launcherArea(): Box {
+        val right: Int
+        val bottom: Int
+        if (Build.VERSION.SDK_INT >= 30) {
+            val insets = manager.maximumWindowMetrics.windowInsets.getInsets(WindowInsets.Type.systemGestures())
+            right = screen.width - insets.right
+            bottom = screen.height - insets.bottom
+        } else {
+            // Older display metrics omit system decorations without reporting which side they occupy.
+            val appMetrics = DisplayMetrics().also(manager.defaultDisplay::getMetrics)
+            right = appMetrics.widthPixels
+            bottom = appMetrics.heightPixels
+        }
+        return Box(area.left, area.top, minOf(area.right, right).coerceAtLeast(area.left + 1),
+            minOf(area.bottom, bottom).coerceAtLeast(area.top + 1))
     }
 
     private fun usableArea(screen: Screen): Box {

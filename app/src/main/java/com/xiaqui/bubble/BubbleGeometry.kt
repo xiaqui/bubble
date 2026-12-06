@@ -123,6 +123,16 @@ internal class Letterbox(private val width: Int, private val height: Int, modelW
     }
 }
 
+/** Absolute launcher bounds, also used to mask the overlay during page-change detection. */
+internal fun launcherBounds(area: Box, width: Int, height: Int, margin: Int, minTarget: Int): Box {
+    val insetX = margin.coerceAtMost((area.width - minTarget).coerceAtLeast(0) / 2)
+    val insetY = margin.coerceAtMost((area.height - minTarget).coerceAtLeast(0) / 2)
+    val right = area.right - insetX
+    val bottom = area.bottom - insetY
+    return Box(right - width.coerceAtMost(area.width - 2 * insetX),
+        bottom - height.coerceAtMost(area.height - 2 * insetY), right, bottom)
+}
+
 internal class PageSignature private constructor(
     private val width: Int, private val height: Int, private val samples: IntArray
 ) {

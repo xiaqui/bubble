@@ -17,6 +17,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.LinearLayout
 
@@ -30,20 +33,37 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     fun launcher(area: Box, message: Int?, action: () -> Unit): Box {
-        val width = context.dp(if (message == null) 64 else 200).coerceAtMost(area.width)
-        val height = context.dp(if (message == null) 52 else 112).coerceAtMost(area.height)
-        val top = area.centerY - height / 2
-        val bounds = Box(area.right - width, top, area.right, top + height)
-        val launch = button(R.string.zoom, action)
-        val content = if (message == null) launch else LinearLayout(context).apply {
+        val size = context.dp(56)
+        val bounds = launcherBounds(area, if (message == null) size else context.dp(224),
+            if (message == null) size else context.dp(144), context.dp(8), context.dp(48))
+        val launch = ImageButton(context).apply {
+            contentDescription = context.getText(R.string.zoom)
+            val feedback = android.util.TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
+                setBackgroundResource(feedback.resourceId)
+            }
+            val padding = context.dp(4)
+            setPadding(padding, padding, padding, padding)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.ic_zoom_bubble)
+            setOnClickListener { action() }
+        }
+        val content = if (message == null || bounds.height <= context.dp(48)) launch
+        else LinearLayout(context).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                setText(message)
-                setTextColor(Color.WHITE)
+            addView(ScrollView(context).apply {
                 setBackgroundColor(0xff263545.toInt())
-                setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+                addView(TextView(context).apply {
+                    setText(message)
+                    setTextColor(Color.WHITE)
+                    setPadding(context.dp(8), context.dp(6), context.dp(12), context.dp(6))
+                }, FrameLayout.LayoutParams(-1, -2))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(launch, LinearLayout.LayoutParams(-1, context.dp(48).coerceAtMost(height / 2)))
+            val buttonSize = size.coerceAtMost(bounds.height - 1).coerceAtMost(bounds.width)
+            addView(launch, LinearLayout.LayoutParams(buttonSize, buttonSize).apply {
+                gravity = Gravity.END
+            })
         }
         add(content, bounds)
         return bounds

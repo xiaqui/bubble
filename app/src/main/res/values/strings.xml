@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Bubble Overlay</string>
-    <string name="intro">ブックライブで吹き出しを拡大します。開始後は分割画面やフローティングアプリを閉じ、対象アプリを全画面で開いて画面端の「拡大」を押してください。画面の画像は端末のメモリ内で処理します。</string>
+    <string name="intro">ブックライブで吹き出しを拡大します。開始後は分割画面やフローティングアプリを閉じ、対象アプリを全画面で開いて画面右下の吹き出し＋アイコンを押してください。画面の画像は端末のメモリ内で処理します。</string>
     <string name="overlay_access">重ねて表示の許可を開く</string>
     <string name="usage_access">使用状況へのアクセスを開く</string>
     <string name="start_reader">ブックライブで開始</string>
