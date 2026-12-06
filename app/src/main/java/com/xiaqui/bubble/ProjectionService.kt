@@ -517,7 +517,7 @@ class ProjectionService : Service() {
             return
         }
         withProbePage(target) { page, stillCurrent ->
-            val valid = page != null && !page.isBlack && probeWindow(foreground) === reader
+            val valid = canInspectReaderProbe(readerProbe, reader, probeWindow(foreground), page)
             val result = if (valid) runCatching { BookLivePageTurnService.probe(reader, area) }.getOrNull()
                 else null
             if (page != null && result != null && stillCurrent() && probeWindow(foreground) === reader) {

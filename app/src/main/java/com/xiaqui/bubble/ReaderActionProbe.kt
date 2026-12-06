@@ -111,6 +111,11 @@ internal fun readerActionCandidate(
     return ReaderActionCandidate(className, bounds, directions)
 }
 
+internal fun canInspectReaderProbe(
+    optedIn: Boolean, expected: ReaderWindow, current: ReaderWindow?, page: PageSignature?
+): Boolean = optedIn && expected.pkg in BOOKLIVE_PACKAGES && current === expected &&
+    page != null && !page.isBlack
+
 internal fun isProbeWindowClear(windowId: Int, area: Box, topFirst: List<ReaderSurface>): Boolean {
     val index = topFirst.indexOfFirst { it.id == windowId }
     if (index < 0) return false
