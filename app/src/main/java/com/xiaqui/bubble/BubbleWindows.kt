@@ -14,6 +14,7 @@ import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -32,7 +33,16 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         manager.removeViewImmediate(view)
     }
 
-    fun launcher(area: Box, message: Int?, action: () -> Unit): Box {
+    fun currentBounds(): Box? {
+        val view = current ?: return null
+        if (!view.isLaidOut || view.width == 0 || view.height == 0) return null
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val (left, top) = location
+        return Box(left, top, left + view.width, top + view.height)
+    }
+
+    fun launcher(area: Box, message: Int?, anchorToScreenEdge: Boolean, action: () -> Unit): Box? {
         val size = context.dp(56)
         val bounds = launcherBounds(area, if (message == null) size else context.dp(224),
             if (message == null) size else context.dp(144), context.dp(8), context.dp(48))
@@ -64,6 +74,11 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             addView(launch, LinearLayout.LayoutParams(buttonSize, buttonSize).apply {
                 gravity = Gravity.END
             })
+        }
+        if (anchorToScreenEdge) {
+            // Let the window manager account for visible bars without reserving space for hidden bars.
+            add(content, bounds, edgeOffset = (area.right - bounds.right) to (area.bottom - bounds.bottom))
+            return null // The window manager can move the window. Read the laid-out bounds before sampling.
         }
         add(content, bounds)
         return bounds
@@ -149,12 +164,16 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     // The captured display coordinates are absolute and independent of the locale.
     @SuppressLint("RtlHardcoded")
-    private fun add(view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false) {
+    private fun add(
+        view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false,
+        edgeOffset: Pair<Int, Int>? = null
+    ) {
         clear()
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val layoutFlags = if (edgeOffset == null) WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN else 0
         val touchFlags = when {
             !touchable -> WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             watchOutside -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
@@ -162,15 +181,27 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         }
         val params = WindowManager.LayoutParams(
             box.width, box.height, type,
-            flags or touchFlags,
+            flags or layoutFlags or touchFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            x = box.left
-            y = box.top
-            if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+            if (edgeOffset == null) {
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = box.left
+                y = box.top
+                if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+            } else {
+                gravity = Gravity.BOTTOM or Gravity.RIGHT
+                x = edgeOffset.first
+                y = edgeOffset.second
+                if (Build.VERSION.SDK_INT >= 30) {
+                    setFitInsetsTypes(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    setFitInsetsIgnoringVisibility(false)
+                }
+            }
             if (Build.VERSION.SDK_INT >= 28) {
-                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                layoutInDisplayCutoutMode = if (edgeOffset != null)
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+                else if (Build.VERSION.SDK_INT >= 30)
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }

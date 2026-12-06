@@ -238,7 +238,9 @@ class ProjectionService : Service() {
         busy = false
         checking = false
         checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
-        window { displayedAt = windows.launcher(launcherArea(), message) { capture() } }
+        val edgeLauncher = message == null && !demo && !fixed && !diagnostics
+        val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
+        window { displayedAt = windows.launcher(bounds, message, edgeLauncher) { capture() } }
     }
 
     private fun capture(automatic: Boolean = false) {
@@ -519,7 +521,7 @@ class ProjectionService : Service() {
     private fun checkPage() {
         val generation = windowGeneration
         val fixedPage = if (fixed) reading?.shot?.signature else null
-        val covered = displayedAt ?: return
+        val covered = displayedAt ?: windows.currentBounds() ?: return
         val source = frames ?: return
         val consentedTarget = foreground ?: return
         val stamp = foregroundTime
@@ -538,7 +540,7 @@ class ProjectionService : Service() {
                         return@complete
                     }
                     // Mask both observed positions if navigation happened while a frame was arriving.
-                    val nextCovered = displayedAt ?: return@complete
+                    val nextCovered = displayedAt ?: windows.currentBounds() ?: return@complete
                     val ignored = covered.union(nextCovered)
                     checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
                     if (fixedPage != null) {

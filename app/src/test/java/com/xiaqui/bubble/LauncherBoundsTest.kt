@@ -17,6 +17,13 @@ class LauncherBoundsTest {
         assertEquals(Box(1, 2, 50, 50), launcherBounds(Box(0, 0, 51, 52), 56, 56, 8, 48))
     }
 
+    @Test fun fullscreenLauncherUsesTheSameOffsetFromBothDisplayEdges() {
+        assertEquals(Box(336, 736, 392, 792),
+            launcherBounds(Box(0, 0, 400, 800), 56, 56, 8, 48))
+        assertEquals(Box(736, 336, 792, 392),
+            launcherBounds(Box(0, 0, 800, 400), 56, 56, 8, 48))
+    }
+
     @Test fun pageFollowMasksActualLauncherWindowAndStillDetectsNewPage() {
         val bounds = launcherBounds(Box(0, 24, 240, 368), 224, 144, 8, 48)
         val paper = 0xffeeeeee.toInt()
