@@ -26,14 +26,14 @@ import android.widget.TextView
 import android.widget.LinearLayout
 
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
-    private data class WindowView(val view: View, val rendered: Boolean)
+    private enum class Role { CONTENT, MODE_LAUNCHER }
+    private data class WindowView(val view: View, val rendered: Boolean, val role: Role)
 
     private val current = mutableListOf<WindowView>()
 
-    fun clear() {
-        val views = current.toList()
-        current.clear()
-        for (entry in views.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
+    fun clear(keepModeLauncher: Boolean = false) {
+        val views = current.filter { !keepModeLauncher || it.role != Role.MODE_LAUNCHER }
+        remove(views)
     }
 
     fun currentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
@@ -48,20 +48,38 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         area: Box, message: Int?, anchorToScreenEdge: Boolean, active: Boolean, action: () -> Unit
     ) {
         val size = context.dp(56)
+        if (active) {
+            val buttonBounds = launcherBounds(area, size, size, context.dp(8), context.dp(48))
+            val previous = current.filter { it.role == Role.MODE_LAUNCHER }
+            if (previous.isEmpty() || current.lastOrNull()?.role != Role.MODE_LAUNCHER) {
+                val launch = launcherButton(active = true, action)
+                addAnchored(launch, area, buttonBounds, anchorToScreenEdge, Role.MODE_LAUNCHER)
+                // Add the replacement first so the visible release control never has a blank frame,
+                // then retire the older instance after the new one is topmost.
+                remove(previous)
+            }
+            if (message != null) {
+                val panelBounds = launcherBounds(area, context.dp(224), context.dp(144),
+                    context.dp(8), context.dp(48)).let {
+                    Box(it.left, it.top, it.right, minOf(it.bottom, buttonBounds.top))
+                }
+                if (panelBounds.width > 0 && panelBounds.height > 0) {
+                    val panel = ScrollView(context).apply {
+                        setBackgroundColor(0xff263545.toInt())
+                        addView(TextView(context).apply {
+                            setText(message)
+                            setTextColor(Color.WHITE)
+                            setPadding(context.dp(8), context.dp(6), context.dp(12), context.dp(6))
+                        }, FrameLayout.LayoutParams(-1, -2))
+                    }
+                    addAnchored(panel, area, panelBounds, anchorToScreenEdge)
+                }
+            }
+            return
+        }
         val bounds = launcherBounds(area, if (message == null) size else context.dp(224),
             if (message == null) size else context.dp(144), context.dp(8), context.dp(48))
-        val launch = ImageButton(context).apply {
-            contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
-            val feedback = android.util.TypedValue()
-            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
-                setBackgroundResource(feedback.resourceId)
-            }
-            val padding = context.dp(4)
-            setPadding(padding, padding, padding, padding)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
-            setOnClickListener { action() }
-        }
+        val launch = launcherButton(active = false, action)
         val content = if (message == null || bounds.height <= context.dp(48)) launch
         else LinearLayout(context).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -79,12 +97,35 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 gravity = Gravity.END
             })
         }
+        addAnchored(content, area, bounds, anchorToScreenEdge)
+    }
+
+    private fun launcherButton(active: Boolean, action: () -> Unit) = ImageButton(context).apply {
+        contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
+        val feedback = android.util.TypedValue()
+        if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
+            setBackgroundResource(feedback.resourceId)
+        }
+        val padding = context.dp(4)
+        setPadding(padding, padding, padding, padding)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
+        setOnClickListener { action() }
+    }
+
+    private fun addAnchored(
+        view: View, area: Box, bounds: Box, anchorToScreenEdge: Boolean, role: Role = Role.CONTENT
+    ) {
         if (anchorToScreenEdge) {
             // Let the window manager account for visible bars without reserving space for hidden bars.
-            add(content, bounds, edgeOffset = (area.right - bounds.right) to (area.bottom - bounds.bottom))
-            return
-        }
-        add(content, bounds)
+            add(view, bounds, edgeOffset = (area.right - bounds.right) to (area.bottom - bounds.bottom),
+                role = role)
+        } else add(view, bounds, role = role)
+    }
+
+    private fun remove(entries: List<WindowView>) {
+        current.removeAll(entries.toSet())
+        for (entry in entries.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
     }
 
     fun zoom(
@@ -221,7 +262,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     private fun add(
         view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false,
         rendered: Boolean = true,
-        edgeOffset: Pair<Int, Int>? = null
+        edgeOffset: Pair<Int, Int>? = null,
+        role: Role = Role.CONTENT
     ) {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
@@ -259,7 +301,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             if (!touchable) alpha = .65f
         }
         manager.addView(view, params)
-        current.add(WindowView(view, rendered))
+        current.add(WindowView(view, rendered, role))
     }
 
     private fun button(label: Int, action: () -> Unit) = Button(context).apply {

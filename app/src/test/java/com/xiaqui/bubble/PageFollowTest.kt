@@ -56,6 +56,21 @@ class PageFollowTest {
         assertTrue(follow.changed(pageB, covered))
     }
 
+    @Test fun automaticStabilityCheckCanKeepTheModeButtonVisibleForItsCandidateFrame() {
+        val follow = PageFollow().apply { submitted(pageA) }
+        val button = Box(180, 280, 240, 360)
+        val candidateWithButton = PageSignature.sample(240, 360) { x, y ->
+            when {
+                button.contains(x, y) -> 0xff222222.toInt()
+                else -> 0xff666666.toInt()
+            }
+        }
+
+        assertTrue(follow.changed(candidateWithButton, listOf(button)))
+        assertTrue(follow.ready(candidateWithButton, pageB, listOf(button)))
+        assertFalse(follow.ready(candidateWithButton, pageC, listOf(button)))
+    }
+
     @Test fun aStableLookingIntermediateFrameCannotRestartTheSubmittedPage() {
         val follow = PageFollow()
         val candidate = frame(0xffc6c6c6.toInt())

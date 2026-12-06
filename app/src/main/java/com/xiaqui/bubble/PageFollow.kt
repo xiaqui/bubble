@@ -33,6 +33,7 @@ internal class PageFollow {
     fun changed(current: PageSignature?, covered: Box?): Boolean =
         changed(current, covered?.let(::listOf).orEmpty())
 
-    fun ready(candidate: PageSignature, current: PageSignature?): Boolean =
-        changed(candidate) && candidate.matches(current) && changed(current)
+    fun ready(
+        candidate: PageSignature, current: PageSignature?, covered: List<Box> = emptyList()
+    ): Boolean = changed(candidate, covered) && candidate.matches(current, covered) && changed(current)
 }

@@ -141,6 +141,22 @@ class BubbleGeometryTest {
         assertFalse(original.matches(changedGap, overlays))
     }
 
+    @Test fun strictPageCheckIgnoresOnlyThePersistentModeButton() {
+        val original = PageSignature.sample(300, 400) { _, _ -> 0xffeeeeee.toInt() }
+        val button = Box(230, 320, 300, 400)
+        val buttonOnly = PageSignature.sample(300, 400) { x, y ->
+            if (button.contains(x, y)) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+        val changedOutside = PageSignature.sample(300, 400) { x, y ->
+            if (x < 80 && y < 120) 0xff222222.toInt() else 0xffeeeeee.toInt()
+        }
+
+        assertFalse(original.matchesForTurn(buttonOnly))
+        assertTrue(original.matchesForTurn(buttonOnly, listOf(button)))
+        assertFalse(original.matchesForTurn(changedOutside, listOf(button)))
+        assertFalse(original.matchesForTurn(buttonOnly, listOf(Box(0, 0, 300, 400))))
+    }
+
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
         val screen = Box(12, 24, 330, 480)
         val edge = zoomPlacement(Box(280, 396, 338, 471), screen, 48, 156).window
