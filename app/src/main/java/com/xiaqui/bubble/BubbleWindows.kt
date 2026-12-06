@@ -50,13 +50,9 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         val size = context.dp(56)
         if (active) {
             val buttonBounds = launcherBounds(area, size, size, context.dp(8), context.dp(48))
-            val previous = current.filter { it.role == Role.MODE_LAUNCHER }
-            if (previous.isEmpty() || current.lastOrNull()?.role != Role.MODE_LAUNCHER) {
+            if (current.none { it.role == Role.MODE_LAUNCHER }) {
                 val launch = launcherButton(active = true, action)
                 addAnchored(launch, area, buttonBounds, anchorToScreenEdge, Role.MODE_LAUNCHER)
-                // Add the replacement first so the visible release control never has a blank frame,
-                // then retire the older instance after the new one is topmost.
-                remove(previous)
             }
             if (message != null) {
                 val panelBounds = launcherBounds(area, context.dp(224), context.dp(144),
@@ -174,51 +170,53 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             touchable = false, watchOutside = true, rendered = false)
     }
 
-    fun selectors(area: Box, bubbles: List<Bubble>, selected: (Int) -> Unit) {
+    fun selectors(area: Box, bubbles: List<Bubble>, avoid: Box? = null, selected: (Int) -> Unit) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
-            val target = object : View(context) {
-                private val gesture = TapGestureGate(touchSlop)
-
-                override fun onTouchEvent(event: MotionEvent): Boolean {
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            gesture.down(event.x, event.y)
-                            isPressed = true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            isPressed = gesture.move(event.x, event.y)
-                        }
-                        MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
-                            gesture.pointerChanged()
-                            isPressed = false
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            val click = gesture.up(event.x, event.y)
-                            isPressed = false
-                            if (click) performClick()
-                        }
-                        MotionEvent.ACTION_CANCEL -> {
-                            gesture.cancel()
-                            isPressed = false
-                        }
-                    }
-                    return true
-                }
-
-                override fun performClick(): Boolean {
-                    super.performClick()
-                    selected(index)
-                    return true
-                }
-            }.apply {
-                contentDescription = context.getString(R.string.select_bubble, index + 1)
-                setBackgroundColor(Color.TRANSPARENT)
+            for (region in excluding(bounds, avoid)) {
+                add(selectorTarget(index, touchSlop, selected), region, rendered = false)
             }
-            add(target, bounds, rendered = false)
         }
     }
+
+    private fun selectorTarget(index: Int, touchSlop: Int, selected: (Int) -> Unit) =
+        object : View(context) {
+            private val gesture = TapGestureGate(touchSlop)
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        gesture.down(event.x, event.y)
+                        isPressed = true
+                    }
+                    MotionEvent.ACTION_MOVE -> isPressed = gesture.move(event.x, event.y)
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                        gesture.pointerChanged()
+                        isPressed = false
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val click = gesture.up(event.x, event.y)
+                        isPressed = false
+                        if (click) performClick()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        gesture.cancel()
+                        isPressed = false
+                    }
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean {
+                super.performClick()
+                selected(index)
+                return true
+            }
+        }.apply {
+            contentDescription = context.getString(R.string.select_bubble, index + 1)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
 
     fun outlines(area: Box, bubbles: List<Bubble>): TextView {
         val drawing = object : View(context) {

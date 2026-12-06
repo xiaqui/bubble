@@ -278,8 +278,8 @@ class ProjectionService : Service() {
             candidateCovered = windows.currentBounds()
         }
         main.postDelayed({
-            if (!accepts(generation, modeToken) || !checkSession() ||
-                !stillAtTarget(refreshForeground())) {
+            if (!accepts(generation, modeToken)) return@postDelayed
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
                 stopSession()
                 return@postDelayed
             }
@@ -519,7 +519,9 @@ class ProjectionService : Service() {
                 windows.outsideWatcher(area) {
                     if (reading === selected && zoomMode.active && !busy) showModeWaiting()
                 }
-                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
+                windows.selectors(area, selected.selection.bubbles, modeLauncherBounds()) {
+                    selectBubble(selected, it)
+                }
             } else {
                 windows.outsideWatcher(area) {
                     if (reading === selected && !busy) showLauncher()
@@ -561,14 +563,12 @@ class ProjectionService : Service() {
         val generation = ++windowGeneration
         busy = true
         checking = false
-        var covered = emptyList<Box>()
-        window {
-            windows.clear(keepModeLauncher = true)
-            covered = windows.currentBounds()
-        }
+        // The cached bitmap can only be reused after checking every sampled page pixel. An overlay
+        // mask cannot recover content hidden by the button, so this strict path briefly hides it.
+        window { windows.clear() }
         main.postDelayed({
-            if (!accepts(generation, modeToken) || !checkSession() ||
-                !stillAtTarget(refreshForeground())) {
+            if (!accepts(generation, modeToken)) return@postDelayed
+            if (!checkSession() || !stillAtTarget(refreshForeground())) {
                 stopSession()
                 return@postDelayed
             }
@@ -579,10 +579,8 @@ class ProjectionService : Service() {
                     val signature = if (departed) null else runCatching { image?.signature() }.getOrNull()
                     main.post {
                         if (!accepts(generation, modeToken)) return@post
-                        // Direct selection reuses old pixels, so reject even a small text-only page
-                        // change while ignoring only the stable rendered mode button.
-                        val samePage = selected.shot.signature.matchesForTurn(
-                            signature, covered + windows.currentBounds())
+                        // Direct selection reuses old pixels, so reject even a small text-only page change.
+                        val samePage = selected.shot.signature.matchesForTurn(signature)
                         if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {
                             stopSession()
                         } else if (reading !== selected || signature == null || signature.isBlack) {
@@ -613,7 +611,9 @@ class ProjectionService : Service() {
         window {
             windows.clear(keepModeLauncher = true)
             reading?.let { selected ->
-                windows.selectors(area, selected.selection.bubbles) { selectBubble(selected, it) }
+                windows.selectors(area, selected.selection.bubbles, modeLauncherBounds()) {
+                    selectBubble(selected, it)
+                }
             }
             val edgeLauncher = !demo
             val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
@@ -687,11 +687,8 @@ class ProjectionService : Service() {
         checking = false
         reading = null
         if (!selected.shot.bitmap.isRecycled) selected.shot.bitmap.recycle()
-        var covered = emptyList<Box>()
-        window {
-            windows.clear(keepModeLauncher = zoomMode.active)
-            covered = windows.currentBounds()
-        }
+        // Coordinate page turns require the same full strict comparison as direct selection.
+        window { windows.clear() }
         worker.postDelayed({
             if (!canReadFrame(target, stamp, generation)) return@postDelayed
             source.request { image ->
@@ -707,9 +704,8 @@ class ProjectionService : Service() {
                     val valid = foreground == target && foregroundTime == stamp &&
                         (demoToken != null || reader != null && bookWindow(target) === reader &&
                             point == bookTapPoint())
-                    val ignored = covered + windows.currentBounds()
-                    val samePage = if (demoToken != null) selected.shot.signature.matches(current, ignored)
-                        else selected.shot.signature.matchesForTurn(current, ignored)
+                    val samePage = if (demoToken != null) selected.shot.signature.matches(current)
+                        else selected.shot.signature.matchesForTurn(current)
                     attempt.complete(samePage, valid) {
                         if (demoToken != null) DemoActivity.turnPage(demoToken)
                         else if (reader != null && point != null) {

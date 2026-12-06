@@ -96,6 +96,19 @@ class BubbleGeometryTest {
         assertFalse(isTapMovement(0f, -9f, 8))
     }
 
+    @Test fun selectorTargetIsSplitAroundThePersistentReleaseButton() {
+        val source = Box(250, 480, 400, 600)
+        val button = Box(336, 536, 392, 592)
+        val regions = excluding(source, button)
+
+        assertTrue(regions.isNotEmpty())
+        assertTrue(regions.all { it.intersect(button) == null })
+        assertEquals(source.width * source.height - button.width * button.height,
+            regions.sumOf { it.width * it.height })
+        assertEquals(listOf(source), excluding(source, null))
+        assertEquals(listOf(source), excluding(source, Box(0, 0, 10, 10)))
+    }
+
     @Test fun selectorTapGateRejectsDragCancelAndMultiplePointers() {
         val tap = TapGestureGate(8)
         tap.down(10f, 20f)
@@ -139,22 +152,6 @@ class BubbleGeometryTest {
         }
         assertTrue(original.matches(onlyOverlays, overlays))
         assertFalse(original.matches(changedGap, overlays))
-    }
-
-    @Test fun strictPageCheckIgnoresOnlyThePersistentModeButton() {
-        val original = PageSignature.sample(300, 400) { _, _ -> 0xffeeeeee.toInt() }
-        val button = Box(230, 320, 300, 400)
-        val buttonOnly = PageSignature.sample(300, 400) { x, y ->
-            if (button.contains(x, y)) 0xff222222.toInt() else 0xffeeeeee.toInt()
-        }
-        val changedOutside = PageSignature.sample(300, 400) { x, y ->
-            if (x < 80 && y < 120) 0xff222222.toInt() else 0xffeeeeee.toInt()
-        }
-
-        assertFalse(original.matchesForTurn(buttonOnly))
-        assertTrue(original.matchesForTurn(buttonOnly, listOf(button)))
-        assertFalse(original.matchesForTurn(changedOutside, listOf(button)))
-        assertFalse(original.matchesForTurn(buttonOnly, listOf(Box(0, 0, 300, 400))))
     }
 
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {

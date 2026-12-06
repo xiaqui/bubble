@@ -39,6 +39,17 @@ internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
             .thenByDescending { it }
     )
 
+/** Split an input target around a control that must keep its original view and touch priority. */
+internal fun excluding(source: Box, blocker: Box?): List<Box> {
+    val cut = blocker?.let(source::intersect) ?: return listOf(source)
+    return listOf(
+        Box(source.left, source.top, source.right, cut.top),
+        Box(source.left, cut.bottom, source.right, source.bottom),
+        Box(source.left, cut.top, cut.left, cut.bottom),
+        Box(cut.right, cut.top, source.right, cut.bottom)
+    ).filter { it.width > 0 && it.height > 0 }
+}
+
 internal fun isTapMovement(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
     abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop
 
@@ -245,19 +256,9 @@ internal class PageSignature private constructor(
         matches(current, covered?.let(::listOf).orEmpty())
 
     // A coordinate tap needs a stricter check than ordinary page-change monitoring.
-    fun matchesForTurn(current: PageSignature?, covered: List<Box> = emptyList()): Boolean {
-        if (current == null || current.isBlack || width != current.width || height != current.height)
-            return false
-        var compared = 0
-        for (index in samples.indices) {
-            val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
-            val y = coordinate(index / COLUMNS, height, ROWS, 8)
-            if (covered.any { it.contains(x, y) }) continue
-            compared++
-            if (abs(samples[index] - current.samples[index]) > 12) return false
-        }
-        return compared > 0
-    }
+    fun matchesForTurn(current: PageSignature?): Boolean =
+        current != null && !current.isBlack && width == current.width && height == current.height &&
+            samples.indices.all { abs(samples[it] - current.samples[it]) <= 12 }
 
     private fun changedFrom(previous: PageSignature, covered: List<Box>): Boolean {
         if (width != previous.width || height != previous.height) return true
