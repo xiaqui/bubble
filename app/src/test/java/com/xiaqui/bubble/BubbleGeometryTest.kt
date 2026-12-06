@@ -49,6 +49,18 @@ class BubbleGeometryTest {
         assertEquals(bounds, bubble.bounds)
     }
 
+    @Test fun aHoleConnectedToTheContourOnlyDiagonallyStaysTransparent() {
+        val bounds = Box(10, 16, 88, 78)
+        val pocket = Box(16, 22, 20, 26)
+        val mapping = Letterbox(120, 100, 120, 100)
+        val bubble = extractMasks(120, 100, mapping) { x, y, _ ->
+            val diagonal = x in 10..14 && y == x + 6
+            if (bounds.contains(x, y) && !diagonal && !pocket.contains(x, y)) 10f else -10f
+        }.single()
+        assertFalse(bubble.mask.any { it.contains(18, 24) })
+        assertTrue(bubble.mask.any { it.contains(20, 24) })
+    }
+
     @Test fun enclosedReleaseButtonAreaStaysOutsideTheMask() {
         val excluded = Box(50, 46, 56, 52)
         val mapping = Letterbox(120, 100, 120, 100)
