@@ -137,6 +137,14 @@ Z3TC（Android 6 / API23）で、最後の吹き出しそのものを元の位�
 - 最新xiaqui/rin README・DEVELOP・DELIVERY、repo AGENTS/README/TASK/WORK_PROGRESSを確認。段階commit/push、進捗保存、test/lint/debug・未署名release、使い捨て鍵、独立レビュー・修正、最終headのCI、実機検収手順まで。**WorkはDraft PRを倫の品質審査に返すところで必ず停止。正式鍵、品質審査の自己承認、main配送指示、Release公開、mergeは禁止。** 0.3.5での先行公開を繰り返さない。倫のみtで合格してから既存通常配送を発行し、AppDate実機検収・社長のまじおk後にGitHub mergeのみ。再build/再署名/再配送なし。他repo・配送基盤・過去Releaseは変更しない。
 
 
+### 第10節・倫の品質審査差戻し（現行再開対象、2026-12-06）
+
+PR #7のhead 7d30c2b5efe09c4e54a5ac73e184a9a54331bd8f から同一branchで継続。0.3.6/code11のまま。既存の成功済みCI・独立レビュー成果を再利用し、初回実装をやり直さない。
+
+- P1：ProjectionService.selectBubbleで厳格な署名不一致時にreadingを破棄するが、PageFollowの通常署名比較は旧基準のまま。BubbleGeometryTest.directSelectionRejectsSmallTextOnlyPageChangesの入力は通常matches=trueかつmatchesForTurn=false。直接選択で新ページを拒否した後、checkPageが通常比較で同ページ扱いし、新候補の認識が始まらない状態になる。有効な別ページの兆候を既存の安定ページ確認へ引き継ぎ、通常閾値だけで再び拒否されず一度認識できるよう最小修正。黒/取得失敗/対象離脱と区別し、同一ページの誤認識連発、古い画像、解除後の遅延結果を出さない。既存の反例を状態遷移まで回帰試験する。
+- P2：候補タップの複数指操作を取消扱いにし、ACTION_POINTER_DOWN/UPやslop超過・CANCELで選択を誤発火させない。
+- 候補内起点のスワイプ透過不能は既知制約。第11節で別途設計するため今回の全面解決は要求しないが、候補外からの手動ページ送り・物理キー・既存の追従を維持する。第11/12節は現行対象外。修正・段階保存・回帰CI・独立レビュー後、Draft PRで倫の再品質審査に返す。正式配送・公開・mergeは禁止。
+
 ## 11. 指を動かさず読める操作体系と拡大描画（後続設計・検証、現行第10節には混ぜない、2026-12-06）
 
 社長のPlayブックス実機観察を踏まえた目標：吹き出しの位置を指で追い続ける負担をなくす。左右の同じ場所のタップで読み進め/戻り、任意の吹き出しを選択し、いつでもスワイプで任意ページへ移動できること。漫画を覆う余分な操作UIは原則表示しない。第10節の直接選択・操作列既定OFF・右下吹き出し内＋/×を土台とする。
