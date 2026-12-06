@@ -22,7 +22,6 @@ internal data class ReaderActionProbeResult(
 internal class ReaderProbeSummary(private val usable: Box) {
     private val groups = linkedMapOf<ProbeGroup, Int>()
     private val selection = ReaderActionSelection()
-    private var omitted = 0
     private var horizontal = false
     private var readerClass = false
     private var multiple = false
@@ -32,7 +31,7 @@ internal class ReaderProbeSummary(private val usable: Box) {
         val size = bounds.intersect(usable)
         val extent = when {
             size == null -> "領域外"
-            readerSized(size, usable) -> "読書領域大"
+            readerSized(size, usable) -> READER_AREA
             else -> "部分領域"
         }
         val className = type?.takeIf { it.length <= 120 && CLASS_NAME.matches(it) }
@@ -42,8 +41,7 @@ internal class ReaderProbeSummary(private val usable: Box) {
         val actions = ids.filter { it in REPORTED_IDS }.toSet()
         for (action in actions) {
             val key = ProbeGroup("$label ($category)", extent, action)
-            val count = groups[key]
-            if (count != null || groups.size < 16) groups[key] = (count ?: 0) + 1 else omitted++
+            groups[key] = (groups[key] ?: 0) + 1
         }
         if (dirs.isEmpty()) return null
         horizontal = true
@@ -65,13 +63,25 @@ internal class ReaderProbeSummary(private val usable: Box) {
             !readerClass -> ProbeReason.CLASS
             else -> ProbeReason.AREA
         }
-        return ReaderActionProbeResult(reason, candidate, groups.toMap(), omitted)
+        // Keep screen-sized scroll evidence visible even if the tree contains many click targets.
+        val displayOrder = groups.entries.sortedBy {
+            when {
+                it.key.action == CLICK -> 2
+                it.key.area == READER_AREA -> 0
+                else -> 1
+            }
+        }
+        val visible = displayOrder.take(16).associate { it.key to it.value }
+        val omitted = displayOrder.drop(16).sumOf { it.value }
+        return ReaderActionProbeResult(reason, candidate, visible, omitted)
     }
 
     private companion object {
+        const val READER_AREA = "読書領域大"
+        const val CLICK = 16
         val CLASS_NAME = Regex("[A-Za-z_][A-Za-z0-9_.$]*")
         // ACTION_CLICK, SCROLL_FORWARD/BACKWARD and directional SCROLL_UP/LEFT/DOWN/RIGHT.
-        val REPORTED_IDS = setOf(16, 4096, 8192, 16908344, 16908345, 16908346, 16908347)
+        val REPORTED_IDS = setOf(CLICK, 4096, 8192, 16908344, 16908345, 16908346, 16908347)
     }
 }
 

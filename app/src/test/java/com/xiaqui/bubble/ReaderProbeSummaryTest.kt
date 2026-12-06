@@ -63,6 +63,16 @@ class ReaderProbeSummaryTest {
         assertEquals("不明 (独自・不明)", group.type)
     }
 
+    @Test fun limitedDisplayRetainsReaderScrollEvidenceAheadOfClickTargets() {
+        val summary = ReaderProbeSummary(area)
+        repeat(20) { summary.record(pkg, "Button$it", area, listOf(16), emptySet()) }
+        summary.record(pkg, "android.widget.HorizontalScrollView", area, listOf(4096), emptySet())
+        val result = summary.result(true)
+        assertEquals(16, result.groups.size)
+        assertEquals(4096, result.groups.keys.first().action)
+        assertEquals(5, result.omitted)
+    }
+
     @Test fun inspectionRequiresOptInAndAnAuthorizedCurrentWindowAndPage() {
         val page = PageSignature.sample(480, 800) { _, _ -> 0xffeeeeee.toInt() }
         val black = PageSignature.sample(480, 800) { _, _ -> 0xff000000.toInt() }

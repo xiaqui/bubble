@@ -99,7 +99,11 @@ class BookLivePageTurnService : AccessibilityService() {
         try {
             if (!probeWindowIsClear(expected, area, interactive)) return ReaderActionProbeResult(ProbeReason.WINDOW)
             val rect = Rect()
-            val root = interactive.first { it.id == expected.windowId }.root ?: return ReaderActionProbeResult(ProbeReason.ROOT)
+            val root = try {
+                interactive.first { it.id == expected.windowId }.root
+            } catch (_: RuntimeException) {
+                null
+            } ?: return ReaderActionProbeResult(ProbeReason.ROOT)
             var remaining = 256
             val summary = ReaderProbeSummary(area)
             var source: AccessibilityNodeInfo? = null

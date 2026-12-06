@@ -109,7 +109,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                         minimumHeight = context.dp(54)
                     }, LinearLayout.LayoutParams(-1, -2))
                 }
-            }, ScrollView.LayoutParams(-1, -2))
+            }, FrameLayout.LayoutParams(-1, -2))
         }
         add(panel, bounds, watchOutside = cancel != null)
         return bounds
