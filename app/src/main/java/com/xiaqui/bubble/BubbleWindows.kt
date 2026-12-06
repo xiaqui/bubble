@@ -18,48 +18,18 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.ScrollView
 import android.widget.LinearLayout
 
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
     private var current: View? = null
-    private var guideView: View? = null
 
     fun clear() {
-        val view = current
+        val view = current ?: return
         current = null
-        try {
-            clearPageGuide()
-        } finally {
-            if (view != null) manager.removeViewImmediate(view)
-        }
+        manager.removeViewImmediate(view)
     }
 
-    fun clearPageGuide() {
-        val guide = guideView ?: return
-        guideView = null
-        manager.removeViewImmediate(guide)
-    }
-
-    fun pageGuide(bounds: Box): Boolean {
-        val label = TextView(context).apply {
-            setText(R.string.legacy_next_guide)
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xff263545.toInt())
-        }
-        return runCatching {
-            attach(label, bounds, touchable = false, watchOutside = false)
-            guideView = label
-        }.isSuccess
-    }
-
-    fun launcher(area: Box, message: Int?, probe: (() -> Unit)? = null, action: () -> Unit): Box {
-        if (probe != null) {
-            val actions = listOf(R.string.zoom to action, R.string.probe_check to probe)
-            return readerControls(area, message?.let { context.getText(it) }, actions)
-        }
+    fun launcher(area: Box, message: Int?, action: () -> Unit): Box {
         val width = context.dp(if (message == null) 64 else 200).coerceAtMost(area.width)
         val height = context.dp(if (message == null) 52 else 112).coerceAtMost(area.height)
         val top = area.centerY - height / 2
@@ -76,42 +46,6 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             addView(launch, LinearLayout.LayoutParams(-1, context.dp(48).coerceAtMost(height / 2)))
         }
         add(content, bounds)
-        return bounds
-    }
-
-    fun readerControls(
-        area: Box, detail: CharSequence?, actions: List<Pair<Int, () -> Unit>>, cancel: (() -> Unit)? = null
-    ): Box {
-        val width = context.dp(if (detail == null) 208 else 272).coerceAtMost(area.width)
-        val height = context.dp(if (detail == null) 54 * actions.size else 300).coerceAtMost(area.height)
-        val top = area.centerY - height / 2
-        val bounds = Box(area.right - width, top, area.right, top + height)
-        val panel = object : ScrollView(context) {
-            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && cancel != null) {
-                    cancel()
-                    return false
-                }
-                return super.dispatchTouchEvent(event)
-            }
-        }.apply {
-            setBackgroundColor(0xff263545.toInt())
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                if (detail != null) addView(TextView(context).apply {
-                    text = detail
-                    setTextColor(Color.WHITE)
-                    setPadding(context.dp(12), context.dp(8), context.dp(16), context.dp(8))
-                }, LinearLayout.LayoutParams(-1, -2))
-                for ((label, action) in actions) {
-                    addView(button(label, action).apply {
-                        filterTouchesWhenObscured = true
-                        minimumHeight = context.dp(54)
-                    }, LinearLayout.LayoutParams(-1, -2))
-                }
-            }, FrameLayout.LayoutParams(-1, -2))
-        }
-        add(panel, bounds, watchOutside = cancel != null)
         return bounds
     }
 
@@ -197,12 +131,6 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     @SuppressLint("RtlHardcoded")
     private fun add(view: View, box: Box, touchable: Boolean = true, watchOutside: Boolean = false) {
         clear()
-        attach(view, box, touchable, watchOutside)
-        current = view
-    }
-
-    @SuppressLint("RtlHardcoded")
-    private fun attach(view: View, box: Box, touchable: Boolean, watchOutside: Boolean) {
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -229,6 +157,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             if (!touchable) alpha = .65f
         }
         manager.addView(view, params)
+        current = view
     }
 
     private fun button(label: Int, action: () -> Unit) = Button(context).apply {

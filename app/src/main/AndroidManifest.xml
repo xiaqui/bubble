@@ -17,6 +17,7 @@
         </activity>
         <activity android:name=".DemoActivity" android:exported="false" />
         <service android:name=".BookLivePageTurnService"
+            android:enabled="@bool/book_turn_supported"
             android:exported="true"
             android:label="@string/book_turn_permission"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
