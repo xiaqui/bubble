@@ -154,6 +154,14 @@ class BubbleGeometryTest {
         assertFalse(original.matches(changedGap, overlays))
     }
 
+    @Test fun maskedPageCheckRequestsCleanFrameOnlyWhenHiddenSamplesCanChangeTheDecision() {
+        assertEquals(MaskedPageMatch.SAME, maskedPageMatch(total = 1280, excluded = 8, changed = 0))
+        assertEquals(MaskedPageMatch.NEEDS_CLEAN_FRAME,
+            maskedPageMatch(total = 1280, excluded = 8, changed = 152))
+        assertEquals(MaskedPageMatch.CHANGED,
+            maskedPageMatch(total = 1280, excluded = 8, changed = 154))
+    }
+
     @Test fun zoomFitsEvenIfBubbleIsAtScreenEdgeOrWiderThanUsableArea() {
         val screen = Box(12, 24, 330, 480)
         val edge = zoomPlacement(Box(280, 396, 338, 471), screen, 48, 156).window

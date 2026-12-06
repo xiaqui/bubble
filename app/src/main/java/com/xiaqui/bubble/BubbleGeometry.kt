@@ -32,6 +32,14 @@ internal data class Bubble(val bounds: Box, val mask: List<Box> = listOf(bounds)
 internal fun renderedOverlayBounds(regions: List<Pair<Box, Boolean>>): List<Box> =
     regions.filter { it.second }.map { it.first }
 
+internal enum class MaskedPageMatch { SAME, CHANGED, NEEDS_CLEAN_FRAME }
+
+internal fun maskedPageMatch(total: Int, excluded: Int, changed: Int): MaskedPageMatch = when {
+    changed * 100 >= total * 12 -> MaskedPageMatch.CHANGED
+    (changed + excluded) * 100 >= total * 12 -> MaskedPageMatch.NEEDS_CLEAN_FRAME
+    else -> MaskedPageMatch.SAME
+}
+
 /** Add larger regions first so a smaller overlapping candidate is the stable topmost target. */
 internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
     bubbles.indices.sortedWith(
@@ -254,6 +262,21 @@ internal class PageSignature private constructor(
 
     fun matches(current: PageSignature?, covered: Box?): Boolean =
         matches(current, covered?.let(::listOf).orEmpty())
+
+    /** Decide when a visible overlay cannot affect the old full-frame 12% result. */
+    fun maskedMatch(current: PageSignature?, covered: List<Box>): MaskedPageMatch {
+        if (current == null || current.isBlack || width != current.width || height != current.height)
+            return MaskedPageMatch.CHANGED
+        var excluded = 0
+        var changed = 0
+        for (index in samples.indices) {
+            val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
+            val y = coordinate(index / COLUMNS, height, ROWS, 8)
+            if (covered.any { it.contains(x, y) }) excluded++
+            else if (abs(samples[index] - current.samples[index]) >= 30) changed++
+        }
+        return maskedPageMatch(samples.size, excluded, changed)
+    }
 
     // A coordinate tap needs a stricter check than ordinary page-change monitoring.
     fun matchesForTurn(current: PageSignature?): Boolean =

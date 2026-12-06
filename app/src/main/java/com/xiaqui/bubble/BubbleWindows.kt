@@ -28,6 +28,14 @@ import android.widget.LinearLayout
 internal class BubbleWindows(private val context: Context, private val manager: WindowManager) {
     private enum class Role { CONTENT, MODE_LAUNCHER }
     private data class WindowView(val view: View, val rendered: Boolean, val role: Role)
+    private class ModeButton(context: Context) : ImageButton(context) {
+        var outside: (() -> Unit)? = null
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) outside?.invoke()
+            return super.onTouchEvent(event)
+        }
+    }
 
     private val current = mutableListOf<WindowView>()
 
@@ -36,13 +44,36 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         remove(views)
     }
 
-    fun currentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
-        val view = entry.view
-        if (!view.isLaidOut || view.width == 0 || view.height == 0) return@mapNotNull null
+    private fun bounds(view: View): Box? {
+        if (!view.isLaidOut || view.width == 0 || view.height == 0) return null
         val location = IntArray(2)
         view.getLocationOnScreen(location)
-        Box(location[0], location[1], location[0] + view.width, location[1] + view.height) to entry.rendered
+        return Box(location[0], location[1], location[0] + view.width, location[1] + view.height)
+    }
+
+    fun currentBounds(): List<Box> = renderedOverlayBounds(current.mapNotNull { entry ->
+        bounds(entry.view)?.let { it to entry.rendered }
     })
+
+    fun modeLauncherBounds(): Box? =
+        current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view?.let(::bounds)
+
+    fun afterModeLauncherLayout(action: () -> Unit) {
+        val view = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view ?: return
+        if (view.isLaidOut) {
+            view.post(action)
+            return
+        }
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                changed: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+            ) {
+                changed.removeOnLayoutChangeListener(this)
+                changed.post(action)
+            }
+        })
+    }
 
     fun launcher(
         area: Box, message: Int?, anchorToScreenEdge: Boolean, active: Boolean, action: () -> Unit
@@ -96,17 +127,24 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         addAnchored(content, area, bounds, anchorToScreenEdge)
     }
 
-    private fun launcherButton(active: Boolean, action: () -> Unit) = ImageButton(context).apply {
-        contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
-        val feedback = android.util.TypedValue()
-        if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
-            setBackgroundResource(feedback.resourceId)
+    private fun launcherButton(active: Boolean, action: () -> Unit): ImageButton {
+        val button = if (active) ModeButton(context) else ImageButton(context)
+        return button.apply {
+            contentDescription = context.getText(if (active) R.string.close_zoom else R.string.zoom)
+            val feedback = android.util.TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, feedback, true)) {
+                setBackgroundResource(feedback.resourceId)
+            }
+            val padding = context.dp(4)
+            setPadding(padding, padding, padding, padding)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
+            setOnClickListener { action() }
         }
-        val padding = context.dp(4)
-        setPadding(padding, padding, padding, padding)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        setImageResource(if (active) R.drawable.ic_close_bubble else R.drawable.ic_zoom_bubble)
-        setOnClickListener { action() }
+    }
+
+    fun modeOutsideWatcher(dismiss: (() -> Unit)?) {
+        (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.outside = dismiss
     }
 
     private fun addAnchored(
@@ -269,7 +307,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val layoutFlags = if (edgeOffset == null) WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN else 0
         val touchFlags = (if (!touchable) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
-            (if (watchOutside) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0)
+            (if (watchOutside || role == Role.MODE_LAUNCHER)
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0)
         val params = WindowManager.LayoutParams(
             box.width, box.height, type,
             flags or layoutFlags or touchFlags,
