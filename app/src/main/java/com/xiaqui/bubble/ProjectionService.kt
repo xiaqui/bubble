@@ -555,7 +555,8 @@ class ProjectionService : Service() {
                     val departed = !accepts(generation, modeToken) ||
                         !canReadFrame(target, stamp, generation, modeToken)
                     val signature = if (departed) null else runCatching { image?.signature() }.getOrNull()
-                    val samePage = selected.shot.signature.matches(signature)
+                    // Direct selection reuses old pixels, so reject even a small text-only page change.
+                    val samePage = selected.shot.signature.matchesForTurn(signature)
                     main.post {
                         if (!accepts(generation, modeToken)) return@post
                         if (departed || !checkSession() || !stillAtTarget(refreshForeground())) {

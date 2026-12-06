@@ -39,6 +39,9 @@ internal fun bubbleTouchOrder(bubbles: List<Bubble>): List<Int> =
             .thenByDescending { it }
     )
 
+internal fun isTapMovement(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
+    abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop
+
 internal fun readingOrder(bubbles: List<Bubble>): List<Bubble> {
     val remaining = bubbles.sortedWith(compareBy({ it.bounds.top }, { -it.bounds.right })).toMutableList()
     val ordered = ArrayList<Bubble>(remaining.size)

@@ -14,6 +14,7 @@ import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -133,12 +134,48 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     fun selectors(area: Box, bubbles: List<Bubble>, selected: (Int) -> Unit) {
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
-            val target = View(context).apply {
+            val target = object : View(context) {
+                private var downX = 0f
+                private var downY = 0f
+                private var tap = false
+
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.x
+                            downY = event.y
+                            tap = true
+                            isPressed = true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            tap = tap && isTapMovement(event.x - downX, event.y - downY, touchSlop)
+                            isPressed = tap
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            val click = tap && isTapMovement(event.x - downX, event.y - downY, touchSlop)
+                            tap = false
+                            isPressed = false
+                            if (click) performClick()
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            tap = false
+                            isPressed = false
+                        }
+                    }
+                    return true
+                }
+
+                override fun performClick(): Boolean {
+                    super.performClick()
+                    selected(index)
+                    return true
+                }
+            }.apply {
                 contentDescription = context.getString(R.string.select_bubble, index + 1)
                 setBackgroundColor(Color.TRANSPARENT)
-                setOnClickListener { selected(index) }
             }
             add(target, bounds, rendered = false)
         }

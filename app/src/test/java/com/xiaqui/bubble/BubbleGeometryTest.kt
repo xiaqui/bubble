@@ -91,6 +91,9 @@ class BubbleGeometryTest {
         val smallLater = Bubble(Box(20, 20, 60, 60))
         val smallEarlier = Bubble(Box(30, 30, 70, 70))
         assertEquals(listOf(0, 2, 1), bubbleTouchOrder(listOf(large, smallLater, smallEarlier)))
+        assertTrue(isTapMovement(5f, -6f, 8))
+        assertFalse(isTapMovement(9f, 0f, 8))
+        assertFalse(isTapMovement(0f, -9f, 8))
     }
 
     @Test fun zoomModeRejectsResultsAfterReleaseOrRestart() {
@@ -166,6 +169,15 @@ class BubbleGeometryTest {
         assertFalse(original.matches(null))
         assertFalse(original.matches(black))
         assertFalse(original.matches(resized))
+    }
+
+    @Test fun directSelectionRejectsSmallTextOnlyPageChanges() {
+        val original = PageSignature.sample(200, 300) { _, _ -> 0xffeeeeee.toInt() }
+        val smallChange = PageSignature.sample(200, 300) { x, y ->
+            if (x < 40 && y < 100) 0xff777777.toInt() else 0xffeeeeee.toInt()
+        }
+        assertTrue(original.matches(smallChange))
+        assertFalse(original.matchesForTurn(smallChange))
     }
 
     @Test fun supportedZoomStepsAndInvalidStoredValues() {
