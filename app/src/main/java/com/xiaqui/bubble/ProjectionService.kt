@@ -848,6 +848,7 @@ class ProjectionService : Service() {
                 indicateRecognition {
                     if (available) selectorsLaidOut() else failed(exhausted = true)
                 }
+                if (!available) window { addModeLauncher(R.string.reading_input_unavailable) }
             }
         }
         indicateRecognition { waiting() }
@@ -927,10 +928,10 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun addModeLauncher() {
+    private fun addModeLauncher(message: Int? = null) {
         val edgeLauncher = !demo
         val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
-        windows.launcher(bounds, null, edgeLauncher, active = true) { releaseZoomMode() }
+        windows.launcher(bounds, message, edgeLauncher, active = true) { releaseZoomMode() }
         windows.modeLauncherPending(recognitionIndicator.pending)
     }
 

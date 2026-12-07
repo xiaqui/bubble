@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -76,8 +77,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     private val current = mutableListOf<WindowView>()
+    private var selectorTimeout: Runnable? = null
 
     fun clear(keepModeLauncher: Boolean = false) {
+        cancelSelectorWait()
         val views = current.filter { !keepModeLauncher || it.role != Role.MODE_LAUNCHER }
         remove(views)
     }
@@ -195,8 +198,16 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         }
     }
 
+    private fun modeButton(): ModeButton? =
+        current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton
+
     fun modeLauncherPending(pending: Boolean) {
-        (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.showPending(pending)
+        modeButton()?.showPending(pending)
+    }
+
+    private fun cancelSelectorWait() {
+        selectorTimeout?.let { modeButton()?.removeCallbacks(it) }
+        selectorTimeout = null
     }
 
     fun modeOutsideWatcher(dismiss: (() -> Unit)?) {
@@ -282,20 +293,35 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 targets.add(target)
             }
         }
-        if (onReady == null) return
-        if (targets.isEmpty()) {
-            onReady(false)
-            return
+        if (onReady != null) awaitSelectorWindows(targets, onReady)
+    }
+
+    private fun awaitSelectorWindows(targets: List<View>, onReady: (Boolean) -> Unit) {
+        val host = modeButton() ?: return
+        var pending = targets.size
+        lateinit var timeout: Runnable
+        fun complete(ready: Boolean) {
+            if (selectorTimeout !== timeout) return
+            cancelSelectorWait()
+            onReady(ready)
         }
 
-        // Each selector is a separate WindowManager root and lays out independently.
-        var pending = targets.size
+        timeout = Runnable { complete(false) }
+        selectorTimeout = timeout
+        host.postDelayed(timeout, if (targets.isEmpty()) 0 else 1_200)
         for (target in targets) {
-            afterLayout(target) {
-                if (--pending == 0 && targets.all { view ->
-                        bounds(view) != null && current.any { it.view === view }
-                    }) onReady(true)
-            }
+            // Each selector has an independent root. Report after every root's first draw traversal.
+            target.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    target.viewTreeObserver.removeOnPreDrawListener(this)
+                    host.postOnAnimation {
+                        if (--pending == 0) {
+                            complete(targets.all { view -> bounds(view) != null && current.any { it.view === view } })
+                        }
+                    }
+                    return true
+                }
+            })
         }
     }
 
