@@ -1,5 +1,6 @@
 package com.xiaqui.bubble
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,49 @@ class ReaderContinuityTest {
         recovery.reset()
         assertFalse(recovery.needsRecognition(follow, page))
         assertTrue(recovery.needsRecognition(follow, next))
+    }
+
+    @Test fun discardedCandidatesRecoverWhenPageReturnsDuringEitherStabilityFrame() {
+        for (firstFrame in listOf(page, next)) {
+            val follow = PageFollow().apply { submitted(page) }
+            val recovery = RecognitionRecovery()
+            assertFalse(recovery.needsRecognition(follow, page))
+            assertTrue(recovery.needsRecognition(follow, next))
+            recovery.candidatesDiscarded(hadCandidates = true)
+            assertTrue(recovery.needsRecognition(follow, firstFrame))
+            assertEquals(firstFrame == page, recovery.ready(follow, firstFrame, page))
+
+            // A B-to-A mismatch defers inference, leaving A eligible at the next poll.
+            assertTrue(recovery.needsRecognition(follow, page))
+            assertTrue(recovery.ready(follow, page, page))
+            follow.submitted(page)
+            recovery.reset()
+            assertFalse(recovery.needsRecognition(follow, page))
+        }
+    }
+
+    @Test fun returningToAConfirmedEmptyPageDoesNotTriggerInference() {
+        val follow = PageFollow().apply { submitted(page) }
+        val recovery = RecognitionRecovery()
+        assertTrue(recovery.needsRecognition(follow, next))
+        recovery.candidatesDiscarded(hadCandidates = false)
+        assertFalse(recovery.ready(follow, next, page))
+        assertFalse(recovery.needsRecognition(follow, page))
+    }
+
+    @Test fun repeatedMissingFramesBackOffWithoutSpendingInferenceAttempts() {
+        val follow = PageFollow()
+        val recovery = RecognitionRecovery()
+        assertEquals(listOf(1800L, 3600L, 7200L, 7200L), List(4) {
+            assertFalse(recovery.failed(null))
+            assertFalse(recovery.needsRecognition(follow, null))
+            recovery.frameUnavailable(900)
+        })
+        assertTrue(recovery.ready(follow, page, page))
+        recovery.frameAvailable()
+        assertEquals(1800L, recovery.frameUnavailable(900))
+        recovery.reset()
+        assertEquals(1800L, recovery.frameUnavailable(900))
     }
 
     @Test fun selectionOrVerificationFailureCanRetryTheSamePageButIsBounded() {

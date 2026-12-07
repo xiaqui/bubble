@@ -37,14 +37,31 @@ internal class RecognitionRecovery {
     private var required = false
     private var failed: PageSignature? = null
     private var failures = 0
+    private var frameFailures = 0
 
     fun reset() {
         required = false
         failed = null
         failures = 0
+        frameAvailable()
     }
 
     fun invalidate() { required = true }
+
+    fun candidatesDiscarded(hadCandidates: Boolean) {
+        if (hadCandidates) invalidate()
+    }
+
+    // Probe more slowly while capture is unavailable, independent of the inference budget.
+    fun frameUnavailable(pollMs: Long): Long {
+        frameFailures = (frameFailures + 1).coerceAtMost(3)
+        return pollMs shl frameFailures
+    }
+
+    fun frameAvailable() { frameFailures = 0 }
+
+    fun ready(follow: PageFollow, candidate: PageSignature, current: PageSignature): Boolean =
+        candidate.matches(current) && needsRecognition(follow, current)
 
     fun failed(page: PageSignature?): Boolean {
         invalidate()

@@ -420,13 +420,13 @@ class ProjectionService : Service() {
         return true
     }
 
-    private fun showLauncher(message: Int? = null) {
+    private fun showLauncher(message: Int? = null, pollDelayMs: Long = PAGE_POLL_MS) {
         if (stopped || readerContinuity != null && activeTarget == null) return
         waitingMessage = message
         windowGeneration++
         busy = false
         checking = false
-        checkAfter = SystemClock.elapsedRealtime() + PAGE_POLL_MS
+        checkAfter = SystemClock.elapsedRealtime() + pollDelayMs
         if (zoomMode.active && !fixed && !diagnostics) {
             showModeWaiting(message)
             return
@@ -457,6 +457,7 @@ class ProjectionService : Service() {
         busy = true
         checking = false
         val generation = ++windowGeneration
+        if (automatic && readerContinuity != null) recovery.candidatesDiscarded(reading != null)
         recycleReading()
         modeContentAvoid = null
         bubbleVisible = false
@@ -493,7 +494,9 @@ class ProjectionService : Service() {
             if (shot == null || signature == null) {
                 if (readerContinuity != null) retryReading()
                 else if (candidate == null) failure(R.string.capture_failed) else showLauncher()
-            } else if (candidate != null && (!candidate.matches(signature) || !needsRecognition(signature))) {
+            } else if (candidate != null &&
+                !(if (readerContinuity == null) pageFollow.ready(candidate, signature)
+                    else recovery.ready(pageFollow, candidate, signature))) {
                 shot.bitmap.recycle()
                 showLauncher(waitingMessage)
             } else {
@@ -510,10 +513,11 @@ class ProjectionService : Service() {
         if (readerContinuity == null) pageFollow.changed(current, covered)
         else recovery.needsRecognition(pageFollow, current, covered)
 
-    private fun retryReading(failed: PageSignature? = null) {
+    private fun retryReading(failed: PageSignature? = null, missingFrame: Boolean = failed == null) {
         recycleReading()
         val exhausted = recovery.failed(failed)
-        showLauncher(if (exhausted) R.string.reading_retry_exhausted else R.string.reading_retry)
+        val pollDelayMs = if (missingFrame) recovery.frameUnavailable(PAGE_POLL_MS) else PAGE_POLL_MS
+        showLauncher(if (exhausted) R.string.reading_retry_exhausted else R.string.reading_retry, pollDelayMs)
     }
 
     // Take and validate the actual on-screen button position on the UI thread for each frame.
@@ -682,7 +686,9 @@ class ProjectionService : Service() {
                     shot.bitmap.recycle()
                 } else if (!shot.signature.matches(current)) {
                     shot.bitmap.recycle()
-                    if (readerContinuity != null) retryReading(shot.signature) else showLauncher()
+                    if (readerContinuity != null) {
+                        retryReading(shot.signature, missingFrame = current == null || current.isBlack)
+                    } else showLauncher()
                 } else {
                     if (readerContinuity != null) {
                         pageFollow.submitted(shot.signature)
@@ -978,14 +984,20 @@ class ProjectionService : Service() {
             if (fixedPage != null) {
                 if (!fixedPage.matches(signature, ignored)) showLauncher()
             } else if (signature == null || signature.isBlackOutside(ignored)) {
-                if (readerContinuity != null && (reading != null || !pageFollow.active && waitingMessage == null)) {
-                    retryReading()
+                if (readerContinuity != null) {
+                    if (reading != null || !pageFollow.active && waitingMessage == null) {
+                        retryReading()
+                    } else {
+                        checkAfter = SystemClock.elapsedRealtime() + recovery.frameUnavailable(PAGE_POLL_MS)
+                    }
                 } else if (reading != null) {
                     recycleReading()
                     showModeWaiting()
                 }
             } else if (needsRecognition(signature, ignored)) {
                 capture(automatic = true)
+            } else {
+                recovery.frameAvailable()
             }
         }
     }
