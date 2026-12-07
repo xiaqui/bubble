@@ -116,6 +116,16 @@ internal data class ImageRect(val left: Float, val top: Float, val right: Float,
         ImageRect(left - origin.left, top - origin.top, right - origin.left, bottom - origin.top)
 
     fun enclosingBox() = Box(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())
+
+    fun coveredArea(source: Box): Float =
+        (minOf(right, source.right.toFloat()) - maxOf(left, source.left.toFloat())).coerceAtLeast(0f) *
+            (minOf(bottom, source.bottom.toFloat()) - maxOf(top, source.top.toFloat())).coerceAtLeast(0f)
+
+    fun centerDistanceSquared(other: ImageRect): Float {
+        val dx = (left + right - other.left - other.right) / 2
+        val dy = (top + bottom - other.top - other.bottom) / 2
+        return dx * dx + dy * dy
+    }
 }
 
 internal data class ZoomPlacement(val image: ImageRect, val controls: Box, val scale: Float) {
@@ -129,26 +139,40 @@ internal data class ZoomPlacement(val image: ImageRect, val controls: Box, val s
     )
 }
 
-/** Keep the zoom window out from under the always-available mode-release button. */
-internal fun avoidOverlap(placement: ZoomPlacement, view: Box, avoid: Box?): ZoomPlacement {
-    if (avoid == null || placement.window.intersect(avoid) == null) return placement
-    val window = placement.window
-    val left = avoid.left - window.right
-    if (window.left + left >= view.left) return placement.moved(left, 0)
-    val up = avoid.top - window.bottom
-    if (window.top + up >= view.top) return placement.moved(0, up)
-    return placement
-}
-
+/** Keep the whole touch window clear of the release button and the image over the source. */
 internal fun zoomPlacementAvoiding(
     source: Box, view: Box, footer: Int, minWidth: Int, requestedScale: Float, avoid: Box?
-): ZoomPlacement {
-    val moved = avoidOverlap(zoomPlacement(source, view, footer, minWidth, requestedScale), view, avoid)
-    if (avoid == null || moved.window.intersect(avoid) == null) return moved
-    val above = Box(view.left, view.top, view.right, minOf(view.bottom, avoid.top))
-    if (above.height > footer) return zoomPlacement(source, above, footer, minWidth, requestedScale)
-    val left = Box(view.left, view.top, minOf(view.right, avoid.left), view.bottom)
-    return if (left.width > 0) zoomPlacement(source, left, footer, minWidth, requestedScale) else moved
+): ZoomPlacement? {
+    val base = zoomPlacement(source, view, footer, minWidth, requestedScale)
+    if (avoid == null || base.window.intersect(avoid) == null) return base
+
+    val byCoverageAndMotion = compareByDescending<ZoomPlacement> { it.image.coveredArea(source) }
+        .thenBy { it.image.centerDistanceSquared(base.image) }
+        .thenByDescending { it.scale }
+        .thenBy { abs(it.controls.left - base.controls.left) }
+    val free = listOf(
+        Box(view.left, view.top, avoid.left, view.bottom),
+        Box(view.left, view.top, view.right, avoid.top),
+        Box(avoid.right, view.top, view.right, view.bottom),
+        Box(view.left, avoid.bottom, view.right, view.bottom)
+    ).mapNotNull { it.intersect(view) }.filter { it.height > footer }
+
+    val moved = free.mapNotNull { room ->
+        if (room.width < maxOf(base.imageBounds.width, base.controls.width) || room.height < base.window.height)
+            return@mapNotNull null
+        val left = base.imageBounds.left.coerceIn(room.left, room.right - base.imageBounds.width)
+        val top = base.window.top.coerceIn(room.top, room.bottom - base.window.height)
+        val placement = base.moved(left - base.imageBounds.left, top - base.window.top)
+        // A wide footer may share the window but can move sideways independently of the image.
+        val controls = placement.controls
+        val controlsLeft = controls.left.coerceIn(room.left, room.right - controls.width)
+        placement.copy(controls = controls.copy(left = controlsLeft, right = controlsLeft + controls.width))
+    }
+    moved.minWithOrNull(byCoverageAndMotion)?.let { return it }
+
+    // Fit only when the original zoom cannot simply be translated at the same scale.
+    return free.map { zoomPlacement(source, it, footer, minWidth, requestedScale) }
+        .minWithOrNull(byCoverageAndMotion)
 }
 
 internal fun zoomPlacement(

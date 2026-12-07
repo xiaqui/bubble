@@ -31,6 +31,46 @@ class BubbleGeometryTest {
         assertFalse(first.mask.any { it.contains(28, 24) })
     }
 
+    @Test fun smallEnclosedMaskHoleKeepsSourceInkWhileOpenNotchStaysTransparent() {
+        val mapping = Letterbox(120, 100, 120, 100)
+        val hole = Box(32, 32, 38, 38)
+        val notch = Box(10, 42, 24, 54)
+        val largeOpening = Box(48, 32, 70, 56)
+        val bounds = Box(10, 16, 88, 78)
+        val bubble = extractMasks(120, 100, mapping) { x, y, _ ->
+            if (bounds.contains(x, y) && !hole.contains(x, y) && !notch.contains(x, y) &&
+                !largeOpening.contains(x, y)) 10f else -10f
+        }.single()
+
+        // BubbleImage draws original page pixels where these runs intersect the clip.
+        assertTrue(bubble.mask.any { it.contains(34, 34) })
+        assertFalse(bubble.mask.any { it.contains(18, 48) })
+        assertFalse(bubble.mask.any { it.contains(62, 40) })
+        assertEquals(bounds, bubble.bounds)
+    }
+
+    @Test fun aHoleConnectedToTheContourOnlyDiagonallyStaysTransparent() {
+        val bounds = Box(10, 16, 88, 78)
+        val pocket = Box(16, 22, 20, 26)
+        val mapping = Letterbox(120, 100, 120, 100)
+        val bubble = extractMasks(120, 100, mapping) { x, y, _ ->
+            val diagonal = x in 10..14 && y == x + 6
+            if (bounds.contains(x, y) && !diagonal && !pocket.contains(x, y)) 10f else -10f
+        }.single()
+        assertFalse(bubble.mask.any { it.contains(18, 24) })
+        assertTrue(bubble.mask.any { it.contains(20, 24) })
+    }
+
+    @Test fun enclosedReleaseButtonAreaStaysOutsideTheMask() {
+        val excluded = Box(50, 46, 56, 52)
+        val mapping = Letterbox(120, 100, 120, 100)
+        val bubble = extractMasks(120, 100, mapping, excluded) { x, y, _ ->
+            if (x in 20 until 88 && y in 16 until 78) 10f else -10f
+        }.single()
+        assertTrue(bubble.mask.none { it.intersect(excluded) != null })
+        assertTrue(bubble.mask.any { it.contains(49, 49) })
+    }
+
     @Test fun rightToLeftWithinRowsAndSelectionEndsAfterLastBubble() {
         val upperLeft = Bubble(Box(10, 20, 40, 70))
         val upperRight = Bubble(Box(60, 24, 90, 68))
@@ -75,15 +115,85 @@ class BubbleGeometryTest {
     @Test fun releaseButtonAvoidanceMovesZoomWithoutLeavingTheViewport() {
         val view = Box(0, 0, 400, 600)
         val blocker = Box(336, 536, 392, 592)
-        val original = zoomPlacement(Box(350, 500, 390, 570), view, 0, 0, 1.75f)
-        val moved = avoidOverlap(original, view, blocker)
+        val source = Box(350, 500, 390, 570)
+        val original = zoomPlacement(source, view, 0, 0, 1.75f)
+        val moved = checkNotNull(zoomPlacementAvoiding(source, view, 0, 0, 1.75f, blocker))
         assertNull(moved.window.intersect(blocker))
         assertEquals(moved.window, moved.window.intersect(view))
         assertEquals(original.scale, moved.scale, 0f)
 
-        val full = zoomPlacementAvoiding(Box(0, 0, 400, 600), view, 0, 0, 3f, blocker)
+        val full = checkNotNull(zoomPlacementAvoiding(view, view, 0, 0, 3f, blocker))
         assertNull(full.window.intersect(blocker))
         assertEquals(full.window, full.window.intersect(view))
+    }
+
+    @Test fun rightEdgeReleaseButtonAvoidanceKeepsOriginalTextCovered() {
+        val view = Box(0, 0, 400, 600)
+        val source = Box(330, 380, 398, 520)
+        val blocker = Box(336, 536, 392, 592)
+        val placement = checkNotNull(zoomPlacementAvoiding(source, view, 0, 0, 1.75f, blocker))
+
+        assertEquals(ImageRect(281f, 290.5f, 400f, 535.5f), placement.image)
+        assertEquals(source, placement.imageBounds.intersect(source))
+        assertNull(placement.window.intersect(blocker))
+    }
+
+    @Test fun buttonAvoidancePreservesUnaffectedPositionsAcrossEdgesScalesAndControlSettings() {
+        val view = Box(0, 0, 400, 600)
+        val blocker = Box(336, 536, 392, 592)
+        val sources = listOf(Box(330, 100, 398, 152), Box(0, 390, 54, 464),
+            Box(178, 0, 224, 68), Box(160, 543, 228, 600))
+        for (source in sources) {
+            for (scale in listOf(1f, 1.75f, 3f)) {
+                for (footer in listOf(0, 48)) {
+                    val controls = if (footer == 0) 0 else 156
+                    val base = zoomPlacement(source, view, footer, controls, scale)
+                    assertNull(base.window.intersect(blocker))
+                    assertEquals(base, zoomPlacementAvoiding(source, view, footer, controls, scale, blocker))
+                    assertEquals(source.intersect(view.copy(bottom = view.bottom - footer)),
+                        base.imageBounds.intersect(source))
+                    assertEquals(footer, base.controls.height)
+                }
+            }
+        }
+    }
+
+    @Test fun fullerCoverageWinsEvenWhenTheOtherDisplacementIsShorter() {
+        val view = Box(0, 0, 400, 600)
+        val source = Box(170, 140, 230, 260)
+        val button = Box(225, 265, 281, 321)
+        val base = zoomPlacement(source, view, 0, 0, 1.75f)
+        val placement = zoomPlacementAvoiding(source, view, 0, 0, 1.75f, button)
+
+        assertEquals(base.moved(0, -40), placement)
+        assertEquals(source, placement?.imageBounds?.intersect(source))
+    }
+
+    @Test fun equallyCoveringPlacementsUseTheShortestMove() {
+        val view = Box(0, 0, 400, 600)
+        val source = Box(180, 180, 220, 220)
+        val base = zoomPlacement(source, view, 0, 0, 2f)
+        val button = Box(base.window.right - 12, base.window.bottom - 18,
+            base.window.right + 44, base.window.bottom + 38)
+        val left = checkNotNull(zoomPlacementAvoiding(source, view, 0, 0, 2f, button))
+        assertEquals(base.moved(-12, 0), left)
+        assertEquals(source, left.imageBounds.intersect(source))
+        assertNull(left.window.intersect(button))
+    }
+
+    @Test fun wideControlsCanMoveSidewaysWithoutMovingTheImage() {
+        val view = Box(0, 0, 400, 600)
+        val source = Box(283, 448, 327, 530)
+        val button = Box(336, 536, 392, 592)
+        val placement = checkNotNull(zoomPlacementAvoiding(source, view, 48, 156, 1f, button))
+        assertEquals(source, placement.imageBounds)
+        assertEquals(Box(180, 530, 336, 578), placement.controls)
+        assertNull(placement.window.intersect(button))
+    }
+
+    @Test fun zoomDoesNotClaimReleaseButtonSpaceWhenNoWindowCanFit() {
+        val view = Box(0, 0, 48, 48)
+        assertNull(zoomPlacementAvoiding(Box(0, 0, 16, 16), view, 24, 48, 3f, view))
     }
 
     @Test fun smallerOverlappingBubblesReceiveTouchPriority() {

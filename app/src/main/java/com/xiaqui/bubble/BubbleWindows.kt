@@ -188,10 +188,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
         showControls: Boolean, avoid: Box?, previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit
-    ): Box {
+    ) {
         val footer = if (showControls) context.dp(48).coerceAtMost(area.height / 2) else 0
         val placement = zoomPlacementAvoiding(bubble.bounds, area, footer,
-            if (showControls) context.dp(156) else 0, requestedScale, avoid)
+            if (showControls) context.dp(156) else 0, requestedScale, avoid) ?: return
         val crop = BubbleImage(context, image, bubble, placement.image.relativeTo(placement.imageBounds),
             placement.scale).apply {
             contentDescription = context.getString(R.string.next)
@@ -216,7 +216,6 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             controls?.let { addView(it, layout(placement.controls)) }
         }
         add(panel, placement.window)
-        return placement.window
     }
 
     /** Sits below Bubble's interactive windows and above BookLive to observe only reader taps. */
