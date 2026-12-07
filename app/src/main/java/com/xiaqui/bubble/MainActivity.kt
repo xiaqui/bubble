@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -16,6 +17,8 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.Spinner
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -30,12 +33,16 @@ internal fun Context.hasUsageAccess(): Boolean =
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName
     ) == AppOpsManager.MODE_ALLOWED
 
+internal fun SharedPreferences.readingMode(): ReadingMode =
+    ReadingMode.fromPreference(runCatching { getString(READING_MODE, null) }.getOrNull())
+
 class MainActivity : Activity() {
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
     private lateinit var showControls: CheckBox
     private lateinit var zoom: Spinner
     private var bookTurn: CheckBox? = null
+    private var bookTurnStatus: TextView? = null
     private lateinit var sharingStatus: TextView
     private lateinit var resumeReader: Button
 
@@ -81,6 +88,29 @@ class MainActivity : Activity() {
         }
         controls.addView(fixed)
         controls.addView(diagnostic)
+        controls.addView(TextView(this).apply { setText(R.string.reading_mode_setting) })
+        val modeChoices = RadioGroup(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(RadioButton(this@MainActivity).apply {
+                id = R.id.reading_full_auto
+                setText(R.string.reading_full_auto)
+            })
+            addView(RadioButton(this@MainActivity).apply {
+                id = R.id.reading_select_bubble
+                setText(R.string.reading_select_bubble)
+            })
+            check(if (preferences.readingMode() == ReadingMode.FULL_AUTO) R.id.reading_full_auto
+                else R.id.reading_select_bubble)
+            setOnCheckedChangeListener { _, checked ->
+                val mode = when (checked) {
+                    R.id.reading_full_auto -> ReadingMode.FULL_AUTO
+                    R.id.reading_select_bubble -> ReadingMode.SELECT_BUBBLE
+                    else -> return@setOnCheckedChangeListener
+                }
+                preferences.edit().putString(READING_MODE, mode.preference).apply()
+            }
+        }
+        controls.addView(modeChoices)
         showControls = CheckBox(this).apply {
             id = R.id.show_controls_checkbox
             setText(R.string.show_controls)
@@ -118,6 +148,16 @@ class MainActivity : Activity() {
             bookTurn = CheckBox(this).apply {
                 id = R.id.book_turn_opt_in
                 setText(R.string.book_turn_opt_in)
+                isSaveEnabled = false
+                isChecked = runCatching { preferences.getBoolean(ProjectionService.BOOK_TURN, false) }
+                    .getOrDefault(false)
+                setOnCheckedChangeListener { _, checked ->
+                    preferences.edit().putBoolean(ProjectionService.BOOK_TURN, checked).apply()
+                }
+            }.also { controls.addView(it) }
+            bookTurnStatus = TextView(this).apply {
+                setText(R.string.book_turn_permission_disabled)
+                setPadding(0, dp(4), 0, dp(4))
             }.also { controls.addView(it) }
             button(R.string.book_turn_settings) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -145,6 +185,8 @@ class MainActivity : Activity() {
         sharingStatus.visibility =
             if (preferences.getBoolean(ProjectionService.SHARING_ENDED, false)) View.VISIBLE else View.GONE
         resumeReader.visibility = if (ProjectionService.hasReadingSession()) View.VISIBLE else View.GONE
+        bookTurnStatus?.visibility =
+            if (BookLivePageTurnService.isEnabled(this)) View.GONE else View.VISIBLE
     }
 
     private fun zoomIndex(): Int =

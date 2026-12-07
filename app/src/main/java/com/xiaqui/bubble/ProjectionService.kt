@@ -236,7 +236,7 @@ class ProjectionService : Service() {
                     return START_NOT_STICKY
                 }
                 configureReader(launch)
-                zoomMode.enable()
+                zoomMode.enable(readerPreferences.readingMode())
             }
             screen = readScreen()
             area = usableArea(screen)
@@ -446,13 +446,14 @@ class ProjectionService : Service() {
         if (automatic && normalMode && !zoomMode.active) return
         if (!atTarget()) return
         val source = frames ?: return
-        val modeToken = if (!normalMode) null else if (automatic) zoomMode.refresh() else zoomMode.enable()
-        if (!automatic && readerContinuity != null) recovery.reset()
-        if (!automatic && bookTurn) {
-            val target = checkNotNull(foreground)
-            // A manual zoom with the opt-in checked confirms the current reading window.
-            confirmedReader = bookWindow(target)
+        val modeToken = when {
+            !normalMode -> null
+            automatic -> zoomMode.refresh()
+            readerContinuity != null -> zoomMode.enable(readerPreferences.readingMode())
+            else -> zoomMode.enable()
         }
+        if (!automatic && readerContinuity != null) recovery.reset()
+        confirmedReader = null
         val started = SystemClock.elapsedRealtime()
         busy = true
         checking = false
@@ -470,6 +471,7 @@ class ProjectionService : Service() {
             if (!atTarget()) return@postDelayed
             val target = checkNotNull(foreground)
             val stamp = foregroundTime
+            confirmedReader = confirmBookWindow(target)
             if (automatic) {
                 requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
                     if (candidate == null || candidate.isBlack) {
@@ -701,6 +703,11 @@ class ProjectionService : Service() {
                         return@requestPageFrame
                     }
                     rememberReader(target)
+                    if (bookTurn && zoomMode.mode.allowsPageTurn) {
+                        confirmedReader = confirmLatePageTurnWindow(confirmedReader, shot.signature, current) {
+                            confirmBookWindow(target)
+                        }
+                    }
                     showResult(shot, sorted, result, started, orderMs,
                         SystemClock.elapsedRealtime() - verifyStarted, modeToken)
                 }
@@ -735,7 +742,12 @@ class ProjectionService : Service() {
             recycleReading()
             reading = Reading(shot, BubbleSelection(sorted))
             checkAfter = SystemClock.elapsedRealtime() + 600
-            showBubble()
+            if (zoomMode.mode.expandsOnRecognition) {
+                showBubble()
+            } else {
+                busy = false
+                showModeWaiting()
+            }
         }
     }
 
@@ -773,26 +785,34 @@ class ProjectionService : Service() {
                     if (reading === selected && !busy) showLauncher()
                 }
             }
+            val mode = zoomMode.mode
+            fun currentOverlay() = reading === selected && bubbleVisible && !busy
+            val closeImage: (() -> Unit)? = if (mode.closesOnImageTap) {
+                { if (currentOverlay()) showModeWaiting() }
+            } else null
             windows.zoom(area, selected.shot.bitmap, selected.selection.current,
                 selected.selection.hasPrevious, zoomScale, !normalMode || showControls,
                 modeBounds, {
-                    selected.selection.previous()
-                    showBubble()
-                }, {
-                    if (reading === selected && !busy) {
-                        if (selected.selection.next()) showBubble()
-                        else if (!fixed && !diagnostics) turnPage(selected)
-                        else showLauncher()
+                    if (currentOverlay()) {
+                        selected.selection.previous()
+                        showBubble()
                     }
                 }, {
-                    if (reading === selected && !busy) {
+                    if (currentOverlay()) {
+                        if (selected.selection.next()) showBubble()
+                        else if (mode.allowsPageTurn) {
+                            if (!fixed && !diagnostics) turnPage(selected) else showLauncher()
+                        }
+                    }
+                }, {
+                    if (currentOverlay()) {
                         if (normalMode) releaseZoomMode() else {
                             pageFollow.reset()
                             confirmedReader = null
                             showLauncher()
                         }
                     }
-                })
+                }, canGoNext = mode.nextEnabled(selected.selection.hasNext), closeImage = closeImage)
             if (normalMode) {
                 addModeLauncher()
                 windows.modeOutsideWatcher {
@@ -904,11 +924,16 @@ class ProjectionService : Service() {
         if (!previous.shot.bitmap.isRecycled) previous.shot.bitmap.recycle()
     }
 
+    private fun confirmBookWindow(target: Foreground): ReaderWindow? =
+        confirmPageTurnWindow(bookTurn, zoomMode.mode, readerContinuity?.isReader(target.pkg, target.activity) == true) {
+            bookWindow(target)
+        }
+
     private fun bookWindow(target: Foreground): ReaderWindow? =
         runCatching { BookLivePageTurnService.readerWindow(target.pkg, target.activity) }.getOrNull()
 
     private fun turnPage(selected: Reading) {
-        if (!atTarget()) return
+        if (!zoomMode.mode.allowsPageTurn || !atTarget()) return
         val target = checkNotNull(foreground)
         val demoToken = if (demo && Build.VERSION.SDK_INT != 23) DemoActivity.currentPageToken() else null
         val reader = confirmedReader?.takeIf { bookTurn && bookWindow(target) === it }

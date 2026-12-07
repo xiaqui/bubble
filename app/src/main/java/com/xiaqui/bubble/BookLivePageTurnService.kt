@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.annotation.TargetApi
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
@@ -42,14 +43,6 @@ class BookLivePageTurnService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun enabled(): Boolean =
-        getSystemService(AccessibilityManager::class.java)
-            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_GENERIC)
-            .any {
-                val component = it.resolveInfo.serviceInfo
-                component.packageName == packageName && component.name == javaClass.name
-            }
-
     @Suppress("DEPRECATION")
     private fun isUnobstructed(expected: ReaderWindow, area: Box, point: PageTurnPoint): Boolean {
         val interactive = windows
@@ -78,11 +71,20 @@ class BookLivePageTurnService : AccessibilityService() {
         // All entry points and accessibility callbacks run on the main thread.
         private var active: BookLivePageTurnService? = null
 
+        fun isEnabled(context: Context): Boolean = Build.VERSION.SDK_INT >= 24 &&
+            context.getSystemService(AccessibilityManager::class.java)
+                .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_GENERIC)
+                .any {
+                    val component = it.resolveInfo.serviceInfo
+                    component.packageName == context.packageName &&
+                        component.name == BookLivePageTurnService::class.java.name
+                }
+
         fun readerWindow(pkg: String, activity: String?): ReaderWindow? {
             if (Build.VERSION.SDK_INT < 24) return null
             val service = active ?: return null
             val current = service.window ?: return null
-            return current.takeIf { it.pkg == pkg && it.activity == activity && service.enabled() }
+            return current.takeIf { it.pkg == pkg && it.activity == activity && isEnabled(service) }
         }
 
         fun send(expected: ReaderWindow, area: Box, point: PageTurnPoint): Boolean {

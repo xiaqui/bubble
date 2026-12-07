@@ -187,19 +187,21 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
-        showControls: Boolean, avoid: Box?, previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit
+        showControls: Boolean, avoid: Box?, previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit,
+        canGoNext: Boolean, closeImage: (() -> Unit)?
     ) {
         val footer = if (showControls) context.dp(48).coerceAtMost(area.height / 2) else 0
         val placement = zoomPlacementAvoiding(bubble.bounds, area, footer,
             if (showControls) context.dp(156) else 0, requestedScale, avoid) ?: return
         val crop = BubbleImage(context, image, bubble, placement.image.relativeTo(placement.imageBounds),
             placement.scale).apply {
-            contentDescription = context.getString(R.string.next)
-            setOnClickListener { next() }
+            contentDescription = context.getString(if (closeImage == null) R.string.next else R.string.original_size)
+            setOnClickListener { (closeImage ?: next)() }
         }
         val controls = if (!showControls) null else LinearLayout(context).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            addView(button(R.string.next, next), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(button(R.string.next, next).apply { isEnabled = canGoNext },
+                LinearLayout.LayoutParams(0, -1, 1f))
             addView(button(R.string.previous, previous).apply { isEnabled = canGoBack },
                 LinearLayout.LayoutParams(0, -1, 1f))
             addView(button(R.string.close_zoom, dismiss), LinearLayout.LayoutParams(0, -1, 1f))
