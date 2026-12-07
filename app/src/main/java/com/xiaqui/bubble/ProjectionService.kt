@@ -65,6 +65,7 @@ class ProjectionService : Service() {
     private var readerPreferenceKey: String? = null
     @Volatile private var displayAsleep = false
     private val recovery = RecognitionRecovery()
+    private val recognitionIndicator = RecognitionIndicator()
     private var waitingMessage: Int? = null
     private var busy = false
     @Volatile private var stopped = false
@@ -392,6 +393,7 @@ class ProjectionService : Service() {
             confirmedReader = null
             pageFollow.reset()
             recovery.reset()
+            indicateRecognition { reset() }
             waitingMessage = null
             bubbleVisible = false
             modeContentAvoid = null
@@ -459,6 +461,7 @@ class ProjectionService : Service() {
         checking = false
         val generation = ++windowGeneration
         if (automatic && readerContinuity != null) recovery.candidatesDiscarded(reading != null)
+        indicateRecognition { waiting() }
         recycleReading()
         modeContentAvoid = null
         bubbleVisible = false
@@ -477,6 +480,7 @@ class ProjectionService : Service() {
                     if (candidate == null || candidate.isBlack) {
                         if (readerContinuity != null) retryReading() else showLauncher()
                     } else if (!needsRecognition(candidate)) {
+                        settleIdleRecognition(candidate)
                         showLauncher(waitingMessage)
                     } else {
                         main.postDelayed({
@@ -500,6 +504,7 @@ class ProjectionService : Service() {
                 !(if (readerContinuity == null) pageFollow.ready(candidate, signature)
                     else recovery.ready(pageFollow, candidate, signature))) {
                 shot.bitmap.recycle()
+                if (!needsRecognition(signature)) settleIdleRecognition(signature)
                 showLauncher(waitingMessage)
             } else {
                 if (modeToken != null && readerContinuity == null) pageFollow.submitted(signature)
@@ -515,9 +520,22 @@ class ProjectionService : Service() {
         if (readerContinuity == null) pageFollow.changed(current, covered)
         else recovery.needsRecognition(pageFollow, current, covered)
 
+    private fun indicateRecognition(change: RecognitionIndicator.() -> Unit) {
+        if (readerContinuity == null) return
+        recognitionIndicator.change()
+        windows.modeLauncherPending(recognitionIndicator.pending)
+    }
+
+    private fun settleIdleRecognition(current: PageSignature, covered: List<Box> = emptyList()) {
+        if (readerContinuity == null) return
+        if (waitingMessage == R.string.reading_retry_exhausted) indicateRecognition { failed(exhausted = true) }
+        else if (pageFollow.samePage(current, covered)) indicateRecognition { unchangedPage() }
+    }
+
     private fun retryReading(failed: PageSignature? = null, missingFrame: Boolean = failed == null) {
         recycleReading()
         val exhausted = recovery.failed(failed)
+        indicateRecognition { failed(exhausted) }
         val pollDelayMs = if (missingFrame) recovery.frameUnavailable(PAGE_POLL_MS) else PAGE_POLL_MS
         showLauncher(if (exhausted) R.string.reading_retry_exhausted else R.string.reading_retry, pollDelayMs)
     }
@@ -696,10 +714,11 @@ class ProjectionService : Service() {
                         pageFollow.submitted(shot.signature)
                         recovery.reset()
                         waitingMessage = null
+                        indicateRecognition { verifiedResult(empty = sorted.isEmpty()) }
                     }
                     if (sorted.isEmpty()) {
                         shot.bitmap.recycle()
-                        showLauncher(R.string.no_bubbles)
+                        showLauncher(if (readerContinuity == null) R.string.no_bubbles else null)
                         return@requestPageFrame
                     }
                     rememberReader(target)
@@ -777,9 +796,7 @@ class ProjectionService : Service() {
             if (normalMode) windows.modeOutsideWatcher(null)
             windows.clear(keepModeLauncher = normalMode)
             if (normalMode) {
-                windows.selectors(area, selected.selection.bubbles, modeBounds) {
-                    selectBubble(selected, it)
-                }
+                installSelectors(selected, modeBounds)
             } else {
                 windows.outsideWatcher(area) {
                     if (reading === selected && !busy) showLauncher()
@@ -823,6 +840,20 @@ class ProjectionService : Service() {
         busy = false
     }
 
+    private fun installSelectors(selected: Reading, modeBounds: Box?) {
+        val generation = windowGeneration
+        val modeToken = zoomMode.token
+        val onReady: ((Boolean) -> Unit)? = if (readerContinuity == null) null else { available ->
+            if (accepts(generation, modeToken) && reading === selected) {
+                indicateRecognition {
+                    if (available) selectorsLaidOut() else failed(exhausted = true)
+                }
+            }
+        }
+        indicateRecognition { waiting() }
+        windows.selectors(area, selected.selection.bubbles, modeBounds, onReady) { selectBubble(selected, it) }
+    }
+
     /** Reuse the held bitmap only after a strict capture proves the unoccluded page is unchanged. */
     private fun selectBubble(selected: Reading, index: Int) {
         if (reading !== selected || !zoomMode.active || busy || index !in selected.selection.bubbles.indices)
@@ -834,6 +865,7 @@ class ProjectionService : Service() {
         val generation = ++windowGeneration
         busy = true
         checking = false
+        indicateRecognition { waiting() }
         modeContentAvoid = null
         window { windows.clear(keepModeLauncher = true) }
         main.postDelayed({
@@ -886,13 +918,12 @@ class ProjectionService : Service() {
             windows.modeOutsideWatcher(null)
             windows.clear(keepModeLauncher = true)
             reading?.let { selected ->
-                windows.selectors(area, selected.selection.bubbles, modeBounds) {
-                    selectBubble(selected, it)
-                }
+                installSelectors(selected, modeBounds)
             }
             val edgeLauncher = !demo
             val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
             windows.launcher(bounds, message, edgeLauncher, active = true) { releaseZoomMode() }
+            windows.modeLauncherPending(recognitionIndicator.pending)
         }
     }
 
@@ -900,6 +931,7 @@ class ProjectionService : Service() {
         val edgeLauncher = !demo
         val bounds = if (edgeLauncher) Box(0, 0, screen.width, screen.height) else launcherArea()
         windows.launcher(bounds, null, edgeLauncher, active = true) { releaseZoomMode() }
+        windows.modeLauncherPending(recognitionIndicator.pending)
     }
 
     private fun releaseZoomMode() {
@@ -910,6 +942,7 @@ class ProjectionService : Service() {
         checking = false
         pageFollow.reset()
         recovery.reset()
+        indicateRecognition { reset() }
         confirmedReader = null
         interruptWork()
         modeContentAvoid = null
@@ -948,6 +981,7 @@ class ProjectionService : Service() {
         val modeToken = zoomMode.refresh()
         val generation = ++windowGeneration
         val attempt = PageTurnAttempt()
+        indicateRecognition { waiting() }
         busy = true
         checking = false
         if (readerContinuity == null) recycleReading()
@@ -1013,6 +1047,7 @@ class ProjectionService : Service() {
                     if (reading != null || !pageFollow.active && waitingMessage == null) {
                         retryReading()
                     } else {
+                        if (waitingMessage != R.string.reading_retry_exhausted) indicateRecognition { waiting() }
                         checkAfter = SystemClock.elapsedRealtime() + recovery.frameUnavailable(PAGE_POLL_MS)
                     }
                 } else if (reading != null) {
@@ -1023,6 +1058,7 @@ class ProjectionService : Service() {
                 capture(automatic = true)
             } else {
                 recovery.frameAvailable()
+                settleIdleRecognition(signature, ignored)
             }
         }
     }
@@ -1059,6 +1095,7 @@ class ProjectionService : Service() {
         main.removeCallbacks(monitor)
         runCatching { detector?.cancel() }
         runCatching { windows.clear() }
+        recognitionIndicator.reset()
         zoomMode.disable()
         recycleReading()
         if (receiverRegistered) unregisterReceiver(displayEvents)

@@ -1,5 +1,6 @@
 package com.xiaqui.bubble
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -42,6 +43,30 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             return bounds?.let { ModeLauncherPlacement(it, placementRevision) }
         }
 
+        private var pulse: ValueAnimator? = null
+
+        fun showPending(pending: Boolean) {
+            if (pending == (pulse != null)) return
+            if (pending) {
+                pulse = ValueAnimator.ofInt(255, 150).apply {
+                    duration = 600
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { imageAlpha = it.animatedValue as Int }
+                    start()
+                }
+            } else {
+                pulse?.cancel()
+                pulse = null
+                imageAlpha = 255
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            showPending(false)
+            super.onDetachedFromWindow()
+        }
+
         var outside: (() -> Unit)? = null
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -78,6 +103,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun afterModeLauncherLayout(action: () -> Unit) {
         val view = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view ?: return
+        afterLayout(view, action)
+    }
+
+    private fun afterLayout(view: View, action: () -> Unit) {
         if (view.isLaidOut) {
             view.post(action)
             return
@@ -166,6 +195,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         }
     }
 
+    fun modeLauncherPending(pending: Boolean) {
+        (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.showPending(pending)
+    }
+
     fun modeOutsideWatcher(dismiss: (() -> Unit)?) {
         (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.outside = dismiss
     }
@@ -182,7 +215,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     private fun remove(entries: List<WindowView>) {
         current.removeAll(entries.toSet())
-        for (entry in entries.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
+        for (entry in entries.asReversed()) {
+            (entry.view as? ModeButton)?.showPending(false)
+            runCatching { manager.removeViewImmediate(entry.view) }
+        }
     }
 
     fun zoom(
@@ -232,12 +268,33 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             touchable = false, watchOutside = true, rendered = false)
     }
 
-    fun selectors(area: Box, bubbles: List<Bubble>, avoid: Box? = null, selected: (Int) -> Unit) {
+    fun selectors(
+        area: Box, bubbles: List<Bubble>, avoid: Box?, onReady: ((Boolean) -> Unit)?,
+        selected: (Int) -> Unit
+    ) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val targets = mutableListOf<View>()
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
             for (region in excluding(bounds, avoid)) {
-                add(selectorTarget(index, touchSlop, selected), region, rendered = false)
+                val target = selectorTarget(index, touchSlop, selected)
+                add(target, region, rendered = false)
+                targets.add(target)
+            }
+        }
+        if (onReady == null) return
+        if (targets.isEmpty()) {
+            onReady(false)
+            return
+        }
+
+        // Each selector is a separate WindowManager root and lays out independently.
+        var pending = targets.size
+        for (target in targets) {
+            afterLayout(target) {
+                if (--pending == 0 && targets.all { view ->
+                        bounds(view) != null && current.any { it.view === view }
+                    }) onReady(true)
             }
         }
     }

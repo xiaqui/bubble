@@ -26,6 +26,9 @@ internal class PageFollow {
         return true
     }
 
+    fun samePage(current: PageSignature, covered: List<Box>): Boolean =
+        submitted?.matches(current, covered) == true
+
     fun canCompare(current: PageSignature, covered: List<Box>): Boolean =
         submitted?.compare(current, covered) != PageMatch.UNAVAILABLE
 
