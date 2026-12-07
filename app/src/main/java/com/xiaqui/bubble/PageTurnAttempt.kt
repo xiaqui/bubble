@@ -10,6 +10,12 @@ internal fun confirmPageTurnWindow(
     optedIn: Boolean, mode: ReadingMode, readerConfirmed: Boolean, currentWindow: () -> ReaderWindow?
 ): ReaderWindow? = if (optedIn && mode.allowsPageTurn && readerConfirmed) currentWindow() else null
 
+/** A late window event can fill an empty confirmation, never replace an earlier identity. */
+internal fun confirmLatePageTurnWindow(
+    beforeCapture: ReaderWindow?, shot: PageSignature, verification: PageSignature?,
+    currentWindow: () -> ReaderWindow?
+): ReaderWindow? = beforeCapture ?: if (shot.matchesForTurn(verification)) currentWindow() else null
+
 internal data class PageTurnPoint(val x: Int, val y: Int)
 
 internal fun pageTurnPoint(area: Box, leftGuard: Int): PageTurnPoint? {

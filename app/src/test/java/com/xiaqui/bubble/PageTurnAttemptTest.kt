@@ -39,6 +39,21 @@ class PageTurnAttemptTest {
         assertFalse(PageTurnAttempt().complete(true, targetValid = false) { error("Permission revoked") })
     }
 
+    @Test fun aLateWindowEventCanOnlyConfirmAnEmptySlotAfterStrictPageVerification() {
+        val pkg = BOOKLIVE_PACKAGES.first()
+        val earlier = ReaderWindow(pkg, "Reader", 4)
+        val later = ReaderWindow(pkg, "Reader", 6)
+        val shot = PageSignature.sample(240, 360) { _, _ -> -1 }
+        val changed = PageSignature.sample(240, 360) { x, y ->
+            if (x in 18..52 && y in 120..150) 0xff555555.toInt() else -1
+        }
+        assertTrue(shot.matches(changed))
+        assertNull(confirmLatePageTurnWindow(null, shot, changed) { error("The page changed") })
+        assertNull(confirmLatePageTurnWindow(null, shot, null) { error("No verified page") })
+        assertSame(later, confirmLatePageTurnWindow(null, shot, shot) { later })
+        assertSame(earlier, confirmLatePageTurnWindow(earlier, shot, shot) { error("Would replace identity") })
+    }
+
     @Test fun aReservationCanSendAtMostOnceEvenIfNoPageChangeFollows() {
         val attempt = PageTurnAttempt()
         var calls = 0

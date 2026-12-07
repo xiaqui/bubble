@@ -471,8 +471,7 @@ class ProjectionService : Service() {
             if (!atTarget()) return@postDelayed
             val target = checkNotNull(foreground)
             val stamp = foregroundTime
-            confirmedReader = confirmPageTurnWindow(bookTurn, zoomMode.mode,
-                readerContinuity?.isReader(target.pkg, target.activity) == true) { bookWindow(target) }
+            confirmedReader = confirmBookWindow(target)
             if (automatic) {
                 requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
                     if (candidate == null || candidate.isBlack) {
@@ -704,6 +703,11 @@ class ProjectionService : Service() {
                         return@requestPageFrame
                     }
                     rememberReader(target)
+                    if (bookTurn && zoomMode.mode.allowsPageTurn) {
+                        confirmedReader = confirmLatePageTurnWindow(confirmedReader, shot.signature, current) {
+                            confirmBookWindow(target)
+                        }
+                    }
                     showResult(shot, sorted, result, started, orderMs,
                         SystemClock.elapsedRealtime() - verifyStarted, modeToken)
                 }
@@ -919,6 +923,11 @@ class ProjectionService : Service() {
         reading = null
         if (!previous.shot.bitmap.isRecycled) previous.shot.bitmap.recycle()
     }
+
+    private fun confirmBookWindow(target: Foreground): ReaderWindow? =
+        confirmPageTurnWindow(bookTurn, zoomMode.mode, readerContinuity?.isReader(target.pkg, target.activity) == true) {
+            bookWindow(target)
+        }
 
     private fun bookWindow(target: Foreground): ReaderWindow? =
         runCatching { BookLivePageTurnService.readerWindow(target.pkg, target.activity) }.getOrNull()
