@@ -15,12 +15,17 @@ internal class CaptureFrames(
 ) {
     private var reader: ImageReader? = null
     private var timeout: Runnable? = null
+    private var pending: ((Image?) -> Unit)? = null
     private var closed = false
 
     // Called on the capture handler. Each request uses a fresh queue and detaches it immediately.
     fun request(consume: (Image?) -> Unit) {
-        if (closed) return
-        clear()
+        if (closed) {
+            consume(null)
+            return
+        }
+        interrupt()
+        pending = consume
         try {
             val current = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             reader = current
@@ -55,11 +60,18 @@ internal class CaptureFrames(
     fun close() {
         if (closed) return
         closed = true
-        clear()
+        interrupt()
         display.release()
     }
 
+    fun interrupt() {
+        val consume = pending
+        clear()
+        consume?.invoke(null)
+    }
+
     private fun clear() {
+        pending = null
         timeout?.let(handler::removeCallbacks)
         timeout = null
         val active = reader ?: return

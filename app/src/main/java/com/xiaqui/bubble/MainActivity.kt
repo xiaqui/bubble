@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var showControls: CheckBox
     private lateinit var zoom: Spinner
     private var bookTurn: CheckBox? = null
+    private lateinit var sharingStatus: TextView
 
     private val preferences by lazy { getSharedPreferences("reading_settings", MODE_PRIVATE) }
 
@@ -60,6 +61,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, dp(16))
             textSize = 16f
         })
+        sharingStatus = TextView(this).apply {
+            setText(R.string.projection_ended)
+            setPadding(0, 0, 0, dp(12))
+        }
+        controls.addView(sharingStatus)
         button(R.string.overlay_access) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
         }
@@ -122,6 +128,12 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(controls) })
     }
 
+    override fun onResume() {
+        super.onResume()
+        sharingStatus.visibility =
+            if (preferences.getBoolean(ProjectionService.SHARING_ENDED, false)) View.VISIBLE else View.GONE
+    }
+
     private fun zoomIndex(): Int =
         ZoomLevels.index(runCatching { preferences.getInt(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX) }
             .getOrDefault(ZoomLevels.DEFAULT_INDEX))
@@ -131,7 +143,10 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.grant_access, Toast.LENGTH_LONG).show()
             return
         }
-        stopService(Intent(this, ProjectionService::class.java))
+        if (request == READER && !fixed.isChecked && !diagnostic.isChecked && readerLaunch() == null) {
+            Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_LONG).show()
+            return
+        }
         val manager = getSystemService(MediaProjectionManager::class.java)
         val consent = if (Build.VERSION.SDK_INT >= 34) {
             manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
@@ -150,16 +165,34 @@ class MainActivity : Activity() {
             return
         }
         val demo = requestCode == DEMO
+        val launch = if (!demo && !fixed.isChecked && !diagnostic.isChecked) {
+            readerLaunch() ?: run {
+                Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_LONG).show()
+                return
+            }
+        } else null
         val intent = Intent(this, ProjectionService::class.java)
             .putExtra(ProjectionService.CONSENT, data)
+            .putExtra(ProjectionService.READER_LAUNCH, launch?.component)
             .putExtra(ProjectionService.DEMO, demo)
             .putExtra(ProjectionService.FIXED, fixed.isChecked)
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
             .putExtra(ProjectionService.ZOOM_LEVEL, ZoomLevels.index(zoom.selectedItemPosition))
             .putExtra(ProjectionService.SHOW_CONTROLS, showControls.isChecked)
             .putExtra(ProjectionService.BOOK_TURN, !demo && bookTurn?.isChecked == true)
+        stopService(Intent(this, ProjectionService::class.java))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        if (demo) startActivity(Intent(this, DemoActivity::class.java)) else moveTaskToBack(true)
+        if (demo) startActivity(Intent(this, DemoActivity::class.java))
+        else if (launch == null) moveTaskToBack(true)
+        else if (!runCatching { startActivity(launch); true }.getOrDefault(false)) {
+            stopService(intent)
+            Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun readerLaunch(): Intent? = BOOKLIVE_PACKAGES.firstNotNullOfOrNull { pkg ->
+        runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+            ?.takeIf { it.component?.packageName == pkg }
     }
 
     private companion object {

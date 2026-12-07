@@ -34,10 +34,16 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
     @Synchronized
     fun cancel() {
         stopping = true
+        cancelCurrent()
+    }
+
+    @Synchronized
+    fun cancelCurrent() {
         activeRun?.setTerminate(true)
     }
 
-    fun detect(page: Bitmap, modelInitMs: Long, modeButton: Box?): Detection {
+    fun detect(page: Bitmap, modelInitMs: Long, modeButton: Box?, allowed: () -> Boolean): Detection? {
+        if (!allowed()) return null
         val begin = SystemClock.elapsedRealtime()
         val mapping = Letterbox(page.width, page.height, WIDTH, HEIGHT)
         val target = mapping.content
@@ -58,14 +64,14 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
             .use { tensor ->
                 OrtSession.RunOptions().use { options ->
                     synchronized(this) {
-                        if (stopping) return Detection(emptyList())
+                        if (stopping || !allowed()) return null
                         activeRun = options
                     }
                     try {
                         val start = SystemClock.elapsedRealtime()
                         session.run(mapOf("image" to tensor), options).use { result ->
                             val afterInference = SystemClock.elapsedRealtime()
-                            if (synchronized(this) { stopping }) return Detection(emptyList())
+                            if (synchronized(this) { stopping } || !allowed()) return null
                             val logits = (result.get(0) as OnnxTensor).floatBuffer
                             val bubbles = extractMasks(WIDTH, HEIGHT, mapping, modeButton) { x, y, channel ->
                                 logits.get((y * WIDTH + x) * 3 + channel)
