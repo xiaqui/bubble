@@ -303,6 +303,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         fun complete(ready: Boolean) {
             if (selectorTimeout !== timeout) return
             cancelSelectorWait()
+            if (!ready) remove(current.filter { it.view in targets })
             onReady(ready)
         }
 
@@ -315,7 +316,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 override fun onPreDraw(): Boolean {
                     target.viewTreeObserver.removeOnPreDrawListener(this)
                     host.postOnAnimation {
-                        if (--pending == 0) {
+                        if (selectorTimeout === timeout && --pending == 0) {
                             complete(targets.all { view -> bounds(view) != null && current.any { it.view === view } })
                         }
                     }
