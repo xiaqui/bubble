@@ -45,3 +45,29 @@ internal class PageFollow {
         candidate: PageSignature, current: PageSignature?, covered: List<Box> = emptyList()
     ): Boolean = changed(candidate, covered) && candidate.matches(current, covered) && changed(current)
 }
+
+/** One user tap may wait for one more clean frame after an overlay transition. */
+internal class DirectSelectionCheck(
+    private val held: PageSignature,
+    private val selection: BubbleSelection,
+    private val index: Int,
+    private var mayRecheck: Boolean = true
+) {
+    fun inspect(
+        current: PageSignature?, showSelection: () -> Unit, recheck: () -> Unit,
+        changed: () -> Unit, unavailable: () -> Unit
+    ) {
+        val match = held.compare(current, strict = true)
+        if (match == PageMatch.SAME) {
+            selection.select(index)
+            showSelection()
+        } else if (mayRecheck) {
+            mayRecheck = false
+            recheck()
+        } else if (match == PageMatch.CHANGED) {
+            changed()
+        } else {
+            unavailable()
+        }
+    }
+}

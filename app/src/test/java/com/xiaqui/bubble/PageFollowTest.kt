@@ -1,5 +1,6 @@
 package com.xiaqui.bubble
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,45 @@ class PageFollowTest {
     private val pageB = frame(0xff666666.toInt())
     private val pageC = frame(0xffbbbbbb.toInt())
     private val black = frame(0xff000000.toInt())
+
+    private fun candidates() = BubbleSelection(List(3) { Bubble(Box(it, 0, it + 1, 1)) })
+
+    @Test fun firstTapAfterClosingZoomSurvivesOneContaminatedOrMissingFrame() {
+        for (transient in listOf(pageB, null)) {
+            val selection = candidates()
+            val check = DirectSelectionCheck(pageA, selection, 2)
+            val displayed = mutableListOf(selection.currentIndex)
+            var rechecks = 0
+            var recognitionRequests = 0
+            for (frame in listOf(transient, pageA)) {
+                check.inspect(frame, showSelection = { displayed += selection.currentIndex },
+                    recheck = { rechecks++ }, changed = { recognitionRequests++ },
+                    unavailable = { recognitionRequests++ })
+            }
+            assertEquals(1, rechecks)
+            assertEquals(0, recognitionRequests)
+            assertEquals(listOf(0, 2), displayed)
+        }
+    }
+
+    @Test fun persistentStrictDifferenceOrMissingFrameNeverSelectsTheOldIndex() {
+        val different = PageSignature.sample(240, 360) { x, y ->
+            if (x < 48 && y < 72) 0xff111111.toInt() else 0xffeeeeee.toInt()
+        }
+        assertEquals(PageMatch.SAME, pageA.compare(different))
+        for (second in listOf(different, null)) {
+            val selection = candidates()
+            val check = DirectSelectionCheck(pageA, selection, 2)
+            val actions = mutableListOf<String>()
+            for (frame in listOf(different, second)) {
+                check.inspect(frame, showSelection = { actions += "select" },
+                    recheck = { actions += "recheck" }, changed = { actions += "changed" },
+                    unavailable = { actions += "unavailable" })
+            }
+            assertEquals(0, selection.currentIndex)
+            assertEquals(listOf("recheck", if (second == null) "unavailable" else "changed"), actions)
+        }
+    }
 
     @Test fun followsOnlyAfterManualStartAndDoesNotRepeatOrReopenTheSamePage() {
         val follow = PageFollow()

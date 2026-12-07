@@ -789,6 +789,7 @@ class ProjectionService : Service() {
             busy = false
             return
         }
+        if (readerContinuity != null) invalidateOverlayFrame()
         val modeBounds = if (normalMode) windows.modeLauncherBounds() else null
         modeContentAvoid = modeBounds
         bubbleVisible = true
@@ -869,31 +870,39 @@ class ProjectionService : Service() {
         indicateRecognition { waiting() }
         modeContentAvoid = null
         window { windows.clear(keepModeLauncher = true) }
-        main.postDelayed({
-            if (!accepts(generation, modeToken)) return@postDelayed
-            if (!atTarget()) return@postDelayed
+        val check = DirectSelectionCheck(selected.shot.signature, selected.selection, index,
+            mayRecheck = readerContinuity != null)
+        fun verifySelection() {
+            if (!accepts(generation, modeToken) || reading !== selected || !atTarget()) return
             requestPageFrame(source, target, stamp, generation, modeToken) { signature, _ ->
-                val match = selected.shot.signature.compare(signature, strict = true)
-                if (!atTarget()) return@requestPageFrame
-                if (reading !== selected || match == PageMatch.UNAVAILABLE) {
-                    if (readerContinuity != null) retryReading()
-                    else {
-                        busy = false
-                        recycleReading()
-                        showModeWaiting()
-                    }
-                } else if (match == PageMatch.CHANGED) {
+                if (reading !== selected || !atTarget()) return@requestPageFrame
+                check.inspect(signature, showSelection = {
+                    busy = false
+                    showBubble()
+                }, recheck = {
+                    main.postDelayed({ verifySelection() }, PAGE_SETTLE_MS)
+                }, changed = {
                     val queued = pageFollow.noteKnownChange()
                     busy = false
                     recycleReading()
                     if (queued) capture(automatic = true) else showModeWaiting()
-                } else {
-                    busy = false
-                    selected.selection.select(index)
-                    showBubble()
-                }
+                }, unavailable = {
+                    if (readerContinuity != null) retryReading() else {
+                        busy = false
+                        recycleReading()
+                        showModeWaiting()
+                    }
+                })
             }
-        }, 120)
+        }
+        main.postDelayed({ verifySelection() }, 120)
+    }
+
+    // A poll started with the previous overlay layout cannot judge this layout's page.
+    private fun invalidateOverlayFrame() {
+        windowGeneration++
+        checking = false
+        checkAfter = maxOf(checkAfter, SystemClock.elapsedRealtime() + PAGE_SETTLE_MS)
     }
 
     private fun showModeWaiting(message: Int? = null) {
@@ -902,6 +911,7 @@ class ProjectionService : Service() {
             showLauncher(message)
             return
         }
+        if (readerContinuity != null && reading != null) invalidateOverlayFrame()
         if (windows.modeLauncherBounds() == null) {
             window {
                 addModeLauncher()
