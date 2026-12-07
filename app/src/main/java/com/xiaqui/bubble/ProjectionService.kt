@@ -784,23 +784,26 @@ class ProjectionService : Service() {
                 }
             }
             val mode = zoomMode.mode
+            fun currentOverlay() = reading === selected && bubbleVisible && !busy
             val closeImage: (() -> Unit)? = if (mode.closesOnImageTap) {
-                { if (reading === selected && !busy) showModeWaiting() }
+                { if (currentOverlay()) showModeWaiting() }
             } else null
             windows.zoom(area, selected.shot.bitmap, selected.selection.current,
                 selected.selection.hasPrevious, zoomScale, !normalMode || showControls,
                 modeBounds, {
-                    selected.selection.previous()
-                    showBubble()
+                    if (currentOverlay()) {
+                        selected.selection.previous()
+                        showBubble()
+                    }
                 }, {
-                    if (reading === selected && !busy) {
+                    if (currentOverlay()) {
                         if (selected.selection.next()) showBubble()
                         else if (mode.allowsPageTurn) {
                             if (!fixed && !diagnostics) turnPage(selected) else showLauncher()
                         }
                     }
                 }, {
-                    if (reading === selected && !busy) {
+                    if (currentOverlay()) {
                         if (normalMode) releaseZoomMode() else {
                             pageFollow.reset()
                             confirmedReader = null

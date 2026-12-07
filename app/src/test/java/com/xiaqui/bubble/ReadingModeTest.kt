@@ -48,6 +48,31 @@ class ReadingModeTest {
         assertTrue(candidates.select(0))
     }
 
+    @Test fun candidateOnlyModeSurvivesRecoveryPageUpdatesAndPause() {
+        val zoom = ZoomModeRevision()
+        val beforePause = zoom.enable(ReadingMode.SELECT_BUBBLE)
+        val follow = PageFollow()
+        val recovery = RecognitionRecovery()
+        val page = PageSignature.sample(240, 360) { _, _ -> -1 }
+        val nextPage = PageSignature.sample(240, 360) { _, _ -> 0xff888888.toInt() }
+
+        assertFalse(recovery.failed(null))
+        assertTrue(recovery.ready(follow, page, page))
+        follow.submitted(page) // Confirmed zero detections.
+        recovery.reset()
+        assertFalse(recovery.needsRecognition(follow, page))
+        assertTrue(recovery.ready(follow, nextPage, nextPage))
+        assertFalse(zoom.mode.expandsOnRecognition)
+
+        follow.reset()
+        recovery.reset()
+        val afterPause = zoom.refresh()
+        assertFalse(zoom.accepts(beforePause))
+        assertTrue(zoom.accepts(afterPause))
+        assertTrue(recovery.ready(follow, nextPage, nextPage))
+        assertFalse(zoom.mode.expandsOnRecognition)
+    }
+
     @Test fun fullAutoKeepsTheLastCandidateActionAndThePageTurnGate() {
         val mode = ReadingMode.FULL_AUTO
         assertTrue(mode.expandsOnRecognition)
