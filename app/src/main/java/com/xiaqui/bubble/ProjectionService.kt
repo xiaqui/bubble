@@ -453,11 +453,7 @@ class ProjectionService : Service() {
             else -> zoomMode.enable()
         }
         if (!automatic && readerContinuity != null) recovery.reset()
-        if (!automatic && bookTurn && zoomMode.mode.allowsPageTurn) {
-            val target = checkNotNull(foreground)
-            // A manual zoom with the opt-in checked confirms the current reading window.
-            confirmedReader = bookWindow(target)
-        }
+        confirmedReader = null
         val started = SystemClock.elapsedRealtime()
         busy = true
         checking = false
@@ -475,6 +471,8 @@ class ProjectionService : Service() {
             if (!atTarget()) return@postDelayed
             val target = checkNotNull(foreground)
             val stamp = foregroundTime
+            confirmedReader = confirmPageTurnWindow(bookTurn, zoomMode.mode,
+                readerContinuity?.isReader(target.pkg, target.activity) == true) { bookWindow(target) }
             if (automatic) {
                 requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
                     if (candidate == null || candidate.isBlack) {

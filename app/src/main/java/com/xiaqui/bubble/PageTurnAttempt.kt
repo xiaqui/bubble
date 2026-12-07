@@ -5,6 +5,11 @@ internal val BOOKLIVE_PACKAGES = setOf("jp.booklive.reader", "jp.booklive.reader
 // Object identity changes on each accessibility window-state event, even for the same activity.
 internal class ReaderWindow(val pkg: String, val activity: String, val windowId: Int)
 
+/** Capture may confirm a window only within an enabled, opted-in reader activation. */
+internal fun confirmPageTurnWindow(
+    optedIn: Boolean, mode: ReadingMode, readerConfirmed: Boolean, currentWindow: () -> ReaderWindow?
+): ReaderWindow? = if (optedIn && mode.allowsPageTurn && readerConfirmed) currentWindow() else null
+
 internal data class PageTurnPoint(val x: Int, val y: Int)
 
 internal fun pageTurnPoint(area: Box, leftGuard: Int): PageTurnPoint? {

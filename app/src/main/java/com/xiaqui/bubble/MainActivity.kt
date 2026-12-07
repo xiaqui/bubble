@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var showControls: CheckBox
     private lateinit var zoom: Spinner
     private var bookTurn: CheckBox? = null
+    private var bookTurnStatus: TextView? = null
     private lateinit var sharingStatus: TextView
     private lateinit var resumeReader: Button
 
@@ -147,6 +148,16 @@ class MainActivity : Activity() {
             bookTurn = CheckBox(this).apply {
                 id = R.id.book_turn_opt_in
                 setText(R.string.book_turn_opt_in)
+                isSaveEnabled = false
+                isChecked = runCatching { preferences.getBoolean(ProjectionService.BOOK_TURN, false) }
+                    .getOrDefault(false)
+                setOnCheckedChangeListener { _, checked ->
+                    preferences.edit().putBoolean(ProjectionService.BOOK_TURN, checked).apply()
+                }
+            }.also { controls.addView(it) }
+            bookTurnStatus = TextView(this).apply {
+                setText(R.string.book_turn_permission_disabled)
+                setPadding(0, dp(4), 0, dp(4))
             }.also { controls.addView(it) }
             button(R.string.book_turn_settings) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -174,6 +185,8 @@ class MainActivity : Activity() {
         sharingStatus.visibility =
             if (preferences.getBoolean(ProjectionService.SHARING_ENDED, false)) View.VISIBLE else View.GONE
         resumeReader.visibility = if (ProjectionService.hasReadingSession()) View.VISIBLE else View.GONE
+        bookTurnStatus?.visibility =
+            if (BookLivePageTurnService.isEnabled(this)) View.GONE else View.VISIBLE
     }
 
     private fun zoomIndex(): Int =

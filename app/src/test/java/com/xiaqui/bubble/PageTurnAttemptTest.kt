@@ -3,10 +3,42 @@ package com.xiaqui.bubble
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageTurnAttemptTest {
+    @Test fun automaticActivationAndResumeConfirmOnlyTheCurrentReaderWindow() {
+        val pkg = BOOKLIVE_PACKAGES.first()
+        val continuity = ReaderContinuity(pkg, setOf("Shelf"), "Reader")
+        val first = ReaderWindow(pkg, "Reader", 4)
+        val resumed = ReaderWindow(pkg, "Reader", 6)
+        assertSame(first, confirmPageTurnWindow(true, ReadingMode.FULL_AUTO,
+            continuity.isReader(pkg, "Reader")) { first })
+
+        continuity.pause()
+        assertNull(confirmPageTurnWindow(true, ReadingMode.FULL_AUTO,
+            continuity.isReader(pkg, "Shelf")) { error("Opened a window lookup from the shelf") })
+        assertNull(confirmPageTurnWindow(true, ReadingMode.FULL_AUTO,
+            continuity.isReader("other.app", "Reader")) { error("Opened a lookup in another app") })
+        assertSame(resumed, confirmPageTurnWindow(true, ReadingMode.FULL_AUTO,
+            continuity.isReader(pkg, "Reader")) { resumed })
+
+        val staleAttempt = PageTurnAttempt()
+        assertFalse(staleAttempt.complete(true, first === resumed) { error("Window changed") })
+        assertFalse(staleAttempt.complete(true, true) { error("Old reservation was reused") })
+    }
+
+    @Test fun autoTurnRequiresOptInFullAutoKnownReaderAndWindowPermission() {
+        val window = ReaderWindow(BOOKLIVE_PACKAGES.first(), "Reader", 4)
+        assertNull(confirmPageTurnWindow(false, ReadingMode.FULL_AUTO, true) { error("Not opted in") })
+        assertNull(confirmPageTurnWindow(true, ReadingMode.SELECT_BUBBLE, true) { error("Selection mode") })
+        assertNull(confirmPageTurnWindow(true, ReadingMode.FULL_AUTO, false) { error("Unknown reader") })
+        assertNull(confirmPageTurnWindow(true, ReadingMode.FULL_AUTO, true) { null })
+        assertSame(window, confirmPageTurnWindow(true, ReadingMode.FULL_AUTO, true) { window })
+        assertFalse(PageTurnAttempt().complete(true, targetValid = false) { error("Permission revoked") })
+    }
+
     @Test fun aReservationCanSendAtMostOnceEvenIfNoPageChangeFollows() {
         val attempt = PageTurnAttempt()
         var calls = 0
