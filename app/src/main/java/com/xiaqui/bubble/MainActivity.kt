@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var zoom: Spinner
     private var bookTurn: CheckBox? = null
     private lateinit var sharingStatus: TextView
+    private lateinit var resumeReader: Button
 
     private val preferences by lazy { getSharedPreferences("reading_settings", MODE_PRIVATE) }
 
@@ -124,6 +125,17 @@ class MainActivity : Activity() {
         }
         button(R.string.start_reader) { askForProjection(READER) }
         button(R.string.start_demo) { askForProjection(DEMO) }
+        resumeReader = Button(this).apply {
+            setText(R.string.confirm_reader_action)
+            setOnClickListener {
+                if (ProjectionService.hasReadingSession()) {
+                    startService(Intent(this@MainActivity, ProjectionService::class.java)
+                        .setAction(ProjectionService.REQUEST_CONFIRM))
+                    moveTaskToBack(true)
+                } else visibility = View.GONE
+            }
+        }
+        controls.addView(resumeReader)
         button(R.string.stop) { stopService(Intent(this, ProjectionService::class.java)) }
         setContentView(ScrollView(this).apply { addView(controls) })
     }
@@ -132,6 +144,7 @@ class MainActivity : Activity() {
         super.onResume()
         sharingStatus.visibility =
             if (preferences.getBoolean(ProjectionService.SHARING_ENDED, false)) View.VISIBLE else View.GONE
+        resumeReader.visibility = if (ProjectionService.hasReadingSession()) View.VISIBLE else View.GONE
     }
 
     private fun zoomIndex(): Int =
