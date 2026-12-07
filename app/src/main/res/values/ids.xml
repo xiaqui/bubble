@@ -2,6 +2,8 @@
     <item name="fixed_mode_checkbox" type="id" />
     <item name="diagnostic_checkbox" type="id" />
     <item name="show_controls_checkbox" type="id" />
+    <item name="reading_full_auto" type="id" />
+    <item name="reading_select_bubble" type="id" />
     <item name="zoom_level" type="id" />
     <item name="book_turn_opt_in" type="id" />
 </resources>

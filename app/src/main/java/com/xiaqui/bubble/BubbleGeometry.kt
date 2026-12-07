@@ -208,6 +208,7 @@ internal class BubbleSelection(val bubbles: List<Bubble>) {
     val currentIndex: Int get() = index
     val current: Bubble get() = bubbles[index]
     val hasPrevious: Boolean get() = index > 0
+    val hasNext: Boolean get() = index < bubbles.lastIndex
     fun previous() { if (hasPrevious) index-- }
     fun select(selected: Int): Boolean {
         if (selected !in bubbles.indices || selected == index) return false
@@ -227,7 +228,11 @@ internal class ZoomModeRevision {
     @Volatile var active = false
         private set
 
-    fun enable(): Int {
+    var mode = ReadingMode.FULL_AUTO
+        private set
+
+    fun enable(selected: ReadingMode = ReadingMode.FULL_AUTO): Int {
+        mode = selected
         active = true
         return ++revision
     }

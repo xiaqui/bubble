@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -16,6 +17,8 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.Spinner
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -29,6 +32,9 @@ internal fun Context.hasUsageAccess(): Boolean =
     getSystemService(AppOpsManager::class.java).checkOpNoThrow(
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName
     ) == AppOpsManager.MODE_ALLOWED
+
+internal fun SharedPreferences.readingMode(): ReadingMode =
+    ReadingMode.fromPreference(runCatching { getString(READING_MODE, null) }.getOrNull())
 
 class MainActivity : Activity() {
     private lateinit var diagnostic: CheckBox
@@ -81,6 +87,29 @@ class MainActivity : Activity() {
         }
         controls.addView(fixed)
         controls.addView(diagnostic)
+        controls.addView(TextView(this).apply { setText(R.string.reading_mode_setting) })
+        val modeChoices = RadioGroup(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(RadioButton(this@MainActivity).apply {
+                id = R.id.reading_full_auto
+                setText(R.string.reading_full_auto)
+            })
+            addView(RadioButton(this@MainActivity).apply {
+                id = R.id.reading_select_bubble
+                setText(R.string.reading_select_bubble)
+            })
+            check(if (preferences.readingMode() == ReadingMode.FULL_AUTO) R.id.reading_full_auto
+                else R.id.reading_select_bubble)
+            setOnCheckedChangeListener { _, checked ->
+                val mode = when (checked) {
+                    R.id.reading_full_auto -> ReadingMode.FULL_AUTO
+                    R.id.reading_select_bubble -> ReadingMode.SELECT_BUBBLE
+                    else -> return@setOnCheckedChangeListener
+                }
+                preferences.edit().putString(READING_MODE, mode.preference).apply()
+            }
+        }
+        controls.addView(modeChoices)
         showControls = CheckBox(this).apply {
             id = R.id.show_controls_checkbox
             setText(R.string.show_controls)
