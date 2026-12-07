@@ -9,7 +9,6 @@
     <string name="reader_unavailable">ブックライブを起動できません。対応アプリのインストールと有効化を確認してください</string>
     <string name="confirm_reader_action">読書画面を確認</string>
     <string name="projection_ended">画面共有が終了しました。Bubble Overlayで開始し、画面共有を許可してください</string>
-    <string name="reading_retry">画面を確認できませんでした。同じページを確認し直します。戻らない場合は×で解除して＋で再開してください</string>
     <string name="reading_input_unavailable">吹き出しの選択を準備できませんでした。ページをめくるか、×で解除して＋で再開してください</string>
     <string name="reading_retry_exhausted">拡大を復旧できませんでした。ページをめくるか、×で解除して＋で再開してください</string>
     <string name="capture_denied">画面共有が許可されませんでした</string>

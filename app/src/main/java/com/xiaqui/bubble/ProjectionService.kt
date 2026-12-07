@@ -528,7 +528,7 @@ class ProjectionService : Service() {
 
     private fun settleIdleRecognition(current: PageSignature, covered: List<Box> = emptyList()) {
         if (readerContinuity == null) return
-        if (waitingMessage == R.string.reading_retry_exhausted) indicateRecognition { failed(exhausted = true) }
+        if (recovery.exhausted) indicateRecognition { failed(exhausted = true) }
         else if (pageFollow.samePage(current, covered)) indicateRecognition { unchangedPage() }
     }
 
@@ -537,7 +537,7 @@ class ProjectionService : Service() {
         val exhausted = recovery.failed(failed)
         indicateRecognition { failed(exhausted) }
         val pollDelayMs = if (missingFrame) recovery.frameUnavailable(PAGE_POLL_MS) else PAGE_POLL_MS
-        showLauncher(if (exhausted) R.string.reading_retry_exhausted else R.string.reading_retry, pollDelayMs)
+        showLauncher(if (exhausted) R.string.reading_retry_exhausted else null, pollDelayMs)
     }
 
     // Take and validate the actual on-screen button position on the UI thread for each frame.
@@ -1045,10 +1045,10 @@ class ProjectionService : Service() {
                 if (!fixedPage.matches(signature, ignored)) showLauncher()
             } else if (signature == null || signature.isBlackOutside(ignored)) {
                 if (readerContinuity != null) {
-                    if (reading != null || !pageFollow.active && waitingMessage == null) {
+                    if (reading != null || !pageFollow.active && !recovery.required) {
                         retryReading()
                     } else {
-                        if (waitingMessage != R.string.reading_retry_exhausted) indicateRecognition { waiting() }
+                        if (!recovery.exhausted) indicateRecognition { waiting() }
                         checkAfter = SystemClock.elapsedRealtime() + recovery.frameUnavailable(PAGE_POLL_MS)
                     }
                 } else if (reading != null) {

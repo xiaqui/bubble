@@ -34,7 +34,9 @@ internal class ReaderContinuity(
 
 /** A transient failure can be retried on a stable page without retrying a verified empty one. */
 internal class RecognitionRecovery {
-    private var required = false
+    var required = false
+        private set
+    val exhausted: Boolean get() = failures >= MAX_FAILURES
     private var failed: PageSignature? = null
     private var failures = 0
     private var frameFailures = 0
@@ -69,7 +71,7 @@ internal class RecognitionRecovery {
             failures = if (failed?.compare(page) == PageMatch.SAME) failures + 1 else 1
             failed = page
         }
-        return failures >= MAX_FAILURES
+        return exhausted
     }
 
     fun needsRecognition(
@@ -79,7 +81,7 @@ internal class RecognitionRecovery {
         if (failed != null) {
             when (failed?.compare(current, covered)) {
                 PageMatch.CHANGED -> Unit
-                PageMatch.SAME -> if (failures >= MAX_FAILURES) return false
+                PageMatch.SAME -> if (exhausted) return false
                 else -> return false
             }
         }
