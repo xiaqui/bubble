@@ -7,7 +7,9 @@
     <string name="start_demo">模擬ページで開始</string>
     <string name="stop">停止</string>
     <string name="reader_unavailable">ブックライブを起動できません。対応アプリのインストールと有効化を確認してください</string>
+    <string name="reader_paused_off">共有中。読書画面で＋を押すと拡大を開始します</string>
     <string name="reader_paused">読書画面に戻ると拡大を再開します</string>
+    <string name="confirm_reader_action">読書画面を確認</string>
     <string name="reader_confirm">漫画を開いて吹き出し＋を押してください</string>
     <string name="projection_ended">画面共有が終了しました。Bubble Overlayで開始し、画面共有を許可してください</string>
     <string name="reading_retry">画面を確認できませんでした。同じページを確認し直します</string>

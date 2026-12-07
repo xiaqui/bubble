@@ -4,7 +4,7 @@ package com.xiaqui.bubble
 internal class ReaderContinuity(
     val pkg: String,
     private val launcherActivities: Set<String>,
-    private val remembered: String?
+    remembered: String?
 ) {
     private var manual: String? = null
     private var opened = false
@@ -13,9 +13,9 @@ internal class ReaderContinuity(
     fun isReader(pkg: String?, activity: String?): Boolean =
         pkg == this.pkg && activity != null && (activity == manual || activity == confirmed)
 
-    fun canOfferConfirmation(pkg: String?, activity: String?): Boolean =
+    fun canOfferConfirmation(pkg: String?, activity: String?, userRequested: Boolean = false): Boolean =
         pkg == this.pkg && activity != null &&
-            (confirmed == null || !opened && activity !in launcherActivities)
+            (userRequested || confirmed == null || !opened && activity !in launcherActivities)
 
     fun enter() { opened = true }
 

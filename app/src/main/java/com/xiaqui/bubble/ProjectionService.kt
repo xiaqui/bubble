@@ -59,6 +59,7 @@ class ProjectionService : Service() {
     private var foregroundTime = 0L
     private var activeTarget: Foreground? = null
     private var activeTargetStamp = 0L
+    private var confirmationUntil = 0L
     private var confirmationOffer: Pair<Foreground, Long>? = null
     private var readerContinuity: ReaderContinuity? = null
     private var readerPreferenceKey: String? = null
@@ -100,7 +101,7 @@ class ProjectionService : Service() {
             if (!checkSession()) return
             if (!deviceReady()) {
                 leaveTarget()
-                scheduleMonitor(PAUSE_POLL_MS)
+                scheduleMonitor(LOCKED_POLL_MS)
                 return
             }
             val front = refreshForeground()
@@ -148,7 +149,8 @@ class ProjectionService : Service() {
             confirmationOffer = null
             updateNotification(R.string.projection_waiting)
             if (zoomMode.active) capture(automatic = true) else showLauncher()
-        } else if (front != null && reader.canOfferConfirmation(front.pkg, front.activity)) {
+        } else if (front != null && reader.canOfferConfirmation(front.pkg, front.activity,
+                userRequested = SystemClock.elapsedRealtime() < confirmationUntil)) {
             updateNotification(R.string.reader_confirm)
             val offer = front to foregroundTime
             if (confirmationOffer == offer) return
@@ -158,6 +160,7 @@ class ProjectionService : Service() {
                 windows.launcher(Box(0, 0, screen.width, screen.height), null, true, active = false) {
                     if (checkSession() && deviceReady() && refreshForeground() == front &&
                         foregroundTime == offer.second) {
+                        confirmationUntil = 0L
                         reader.confirmManually(checkNotNull(front.activity))
                         reader.enter()
                         activeTarget = front
@@ -173,7 +176,7 @@ class ProjectionService : Service() {
                 confirmationOffer = null
                 window { windows.clear() }
             }
-            updateNotification(R.string.reader_paused)
+            updateNotification(if (zoomMode.active) R.string.reader_paused else R.string.reader_paused_off)
         }
     }
 
@@ -198,6 +201,14 @@ class ProjectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP || stopped) {
             stopSession()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == REQUEST_CONFIRM) {
+            if (projection == null) stopSession()
+            else if (readerContinuity != null && activeTarget == null && deviceReady() && checkSession()) {
+                confirmationUntil = SystemClock.elapsedRealtime() + CONFIRM_WINDOW_MS
+                scheduleMonitor(0)
+            }
             return START_NOT_STICKY
         }
         if (projection != null) return START_NOT_STICKY
@@ -299,6 +310,13 @@ class ProjectionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
         else Notification.Builder(this)
+        if (notificationMessage == R.string.reader_paused || notificationMessage == R.string.reader_paused_off) {
+            val confirm = PendingIntent.getService(this, 2,
+                Intent(this, ProjectionService::class.java).setAction(REQUEST_CONFIRM),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(R.drawable.ic_bubble,
+                getString(R.string.confirm_reader_action), confirm).build())
+        }
         return builder.setSmallIcon(R.drawable.ic_bubble)
             .setContentTitle(getString(R.string.projection_active))
             .setContentText(getString(notificationMessage))
@@ -367,6 +385,7 @@ class ProjectionService : Service() {
             stopSession()
             return
         }
+        confirmationUntil = 0L
         if (activeTarget != null || confirmationOffer != null) {
             activeTarget = null
             confirmationOffer = null
@@ -385,7 +404,7 @@ class ProjectionService : Service() {
             recycleReading()
             interruptWork()
         }
-        updateNotification(R.string.reader_paused)
+        updateNotification(if (zoomMode.active) R.string.reader_paused else R.string.reader_paused_off)
     }
 
     private fun interruptWork() {
@@ -546,7 +565,7 @@ class ProjectionService : Service() {
                 }.getOrNull()
                 val shot = runCatching {
                     if (captureStarted != null && image != null && signature != null && !signature.isBlack &&
-                        accepts(generation, modeToken)) {
+                        canReadFrame(target, stamp, generation, modeToken)) {
                         val bitmap = image.toBitmap(modeButton)
                         Shot(bitmap, signature, arrived - captureStarted, SystemClock.elapsedRealtime() - arrived)
                     } else null
@@ -1079,10 +1098,13 @@ class ProjectionService : Service() {
         const val ZOOM_LEVEL = "zoom_level"
         const val SHOW_CONTROLS = "show_controls"
         const val STOP = "stop"
+        private const val REQUEST_CONFIRM = "request_confirm"
         const val SHARING_ENDED = "sharing_ended"
         const val READER_LAUNCH = "reader_launch"
         const val BOOK_TURN = "book_turn"
         private const val PAUSE_POLL_MS = 1_500L
+        private const val LOCKED_POLL_MS = 5_000L
+        private const val CONFIRM_WINDOW_MS = 15_000L
         private const val PAGE_POLL_MS = 900L
         private const val PAGE_SETTLE_MS = 200L
         private const val CHANNEL = "projection"
