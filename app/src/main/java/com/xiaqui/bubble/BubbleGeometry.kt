@@ -27,6 +27,7 @@ internal data class Box(val left: Int, val top: Int, val right: Int, val bottom:
     }
 }
 
+/** The detector bounds drive selection and ordering. The mask only clips zoom display in source pixels. */
 internal data class Bubble(val bounds: Box, val mask: List<Box> = listOf(bounds))
 
 internal fun renderedOverlayBounds(regions: List<Pair<Box, Boolean>>): List<Box> =

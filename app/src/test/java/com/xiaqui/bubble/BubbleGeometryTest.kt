@@ -31,7 +31,7 @@ class BubbleGeometryTest {
         assertFalse(first.mask.any { it.contains(28, 24) })
     }
 
-    @Test fun smallEnclosedMaskHoleKeepsSourceInkWhileOpenNotchStaysTransparent() {
+    @Test fun enclosedHolesAreRestoredWhileOpenNotchesStayTransparent() {
         val mapping = Letterbox(120, 100, 120, 100)
         val hole = Box(32, 32, 38, 38)
         val notch = Box(10, 42, 24, 54)
@@ -45,7 +45,7 @@ class BubbleGeometryTest {
         // BubbleImage draws original page pixels where these runs intersect the clip.
         assertTrue(bubble.mask.any { it.contains(34, 34) })
         assertFalse(bubble.mask.any { it.contains(18, 48) })
-        assertFalse(bubble.mask.any { it.contains(62, 40) })
+        assertTrue(bubble.mask.any { it.contains(62, 40) })
         assertEquals(bounds, bubble.bounds)
     }
 
