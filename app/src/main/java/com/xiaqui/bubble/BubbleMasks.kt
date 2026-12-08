@@ -3,8 +3,8 @@ package com.xiaqui.bubble
 import kotlin.math.exp
 
 /**
- * Extract connected foreground regions from BubblePop's mask and confidence outputs.
- * The prototype samples every second pixel and preserves the mask as horizontal runs.
+ * Detect candidates from the raw foreground and confidence outputs on a two-pixel grid.
+ * After selection, create their display masks as horizontal runs in source coordinates.
  */
 internal fun extractMasks(
     width: Int,
@@ -23,10 +23,14 @@ internal fun extractMasks(
     val labels = IntArray(columns * rows) { index ->
         val x = index % columns * step
         val y = index / columns * step
-        if (!isCovered(x, y) && mapping.content.contains(x, y) && logit(x, y, 0) >= 0f) UNVISITED else 0
+        when {
+            isCovered(x, y) -> EXCLUDED
+            mapping.content.contains(x, y) && logit(x, y, 0) >= 0f -> UNVISITED
+            else -> BACKGROUND
+        }
     }
     val queue = IntArray(labels.size)
-    val detections = mutableListOf<Pair<Double, Bubble>>()
+    val detections = mutableListOf<DetectedComponent>()
     var component = 0
     for (start in labels.indices) {
         if (labels[start] != UNVISITED) continue
@@ -65,75 +69,114 @@ internal fun extractMasks(
         val bounds = mapping.source(Box(left * step, top * step, (right + 1) * step, (bottom + 1) * step))
             ?: continue
         if (bounds.width < 6 || bounds.height < 6) continue
-        val cells = Box(left, top, right + 1, bottom + 1)
-        // Skip sparse contours and bound the total scanned area across disjoint components.
-        if (tail * 4 >= cells.width * cells.height) {
-            fillSmallMaskHoles(labels, columns, component, cells, queue, maxCells = minOf(64, tail / 8)) {
-                x, y -> isCovered(x * step, y * step)
-            }
-        }
+        detections.add(DetectedComponent(component, score, tail, Box(left, top, right + 1, bottom + 1), bounds))
+    }
+    val adopted = detections.sortedByDescending { it.score }.take(48)
+    val isAdopted = BooleanArray(component + 1)
+    for (candidate in adopted) isAdopted[candidate.label] = true
+    return adopted.map { candidate ->
+        val cells = candidate.cells
+        val display = DisplayMask(labels, columns, candidate, isAdopted, queue)
         val strips = mutableListOf<Box>()
-        for (y in top..bottom) {
-            var x = left
-            while (x <= right) {
-                if (labels[y * columns + x] != component) {
+        for (y in cells.top until cells.bottom) {
+            var x = cells.left
+            while (x < cells.right) {
+                if (!display.contains(x, y)) {
                     x++
                     continue
                 }
                 val first = x++
-                while (x <= right && labels[y * columns + x] == component) x++
-                mapping.source(Box(first * step, y * step, x * step, (y + 1) * step))?.let(strips::add)
+                while (x < cells.right && display.contains(x, y)) x++
+                val source = mapping.source(Box(first * step, y * step, x * step, (y + 1) * step)) ?: continue
+                // Keep the real button rectangle excluded after inverse scaling and rounding too.
+                if (modeButton != null && source.intersect(modeButton) != null)
+                    strips.addAll(excluding(source, modeButton))
+                else strips.add(source)
             }
         }
-        detections.add(score to Bubble(bounds, strips))
+        Bubble(candidate.bounds, strips)
     }
-    return detections.sortedByDescending { it.first }.take(48).map { it.second }
 }
 
-/** Restore small enclosed holes to the clip so it draws the original page pixels there. */
-private fun fillSmallMaskHoles(
-    labels: IntArray, columns: Int, component: Int, bounds: Box, queue: IntArray,
-    maxCells: Int, isCovered: (Int, Int) -> Boolean
+private data class DetectedComponent(
+    val label: Int, val score: Double, val foregroundCells: Int, val cells: Box, val bounds: Box
+)
+
+/** Classify the complement of this candidate without changing the raw component labels. */
+private class DisplayMask(
+    private val labels: IntArray, private val columns: Int, candidate: DetectedComponent,
+    isAdopted: BooleanArray, queue: IntArray
 ) {
-    if (bounds.width < 3 || bounds.height < 3) return
-    val visited = BooleanArray(bounds.width * bounds.height)
-    var tail = 0
-    fun enqueue(x: Int, y: Int) {
-        val offset = (y - bounds.top) * bounds.width + x - bounds.left
-        val index = y * columns + x
-        if (visited[offset] || labels[index] == component) return
-        visited[offset] = true
-        queue[tail++] = index
+    private val cells = candidate.cells
+    private val component = candidate.label
+    private val interior = if (cells.width >= 3 && cells.height >= 3 &&
+        candidate.foregroundCells * 4 >= cells.width * cells.height) {
+        findInterior(isAdopted, queue)
+    } else null
+
+    fun contains(x: Int, y: Int): Boolean {
+        val label = labels[y * columns + x]
+        return label == component ||
+            label != EXCLUDED && interior?.get(localIndex(x, y)) == RESTORED
     }
 
-    for (y in bounds.top until bounds.bottom) {
-        for (x in bounds.left until bounds.right) {
-            tail = 0
-            enqueue(x, y)
-            if (tail == 0) continue
-            var head = 0
-            var canFill = true
-            while (head < tail) {
-                val index = queue[head++]
-                val cx = index % columns
-                val cy = index / columns
-                if (cx == bounds.left || cx == bounds.right - 1 ||
-                    cy == bounds.top || cy == bounds.bottom - 1 ||
-                    labels[index] != 0 || isCovered(cx, cy)) canFill = false
+    private fun localIndex(x: Int, y: Int): Int =
+        (y - cells.top) * cells.width + x - cells.left
 
-                // An opening through a diagonal also connects this background to the outside.
-                for (ny in maxOf(cy - 1, bounds.top)..minOf(cy + 1, bounds.bottom - 1)) {
-                    for (nx in maxOf(cx - 1, bounds.left)..minOf(cx + 1, bounds.right - 1)) {
-                        enqueue(nx, ny)
+    private fun findInterior(isAdopted: BooleanArray, queue: IntArray): ByteArray {
+        val state = ByteArray(cells.width * cells.height)
+        var tail = 0
+        fun enqueue(x: Int, y: Int) {
+            val offset = localIndex(x, y)
+            val index = y * columns + x
+            if (state[offset] != UNSEEN || labels[index] == component) return
+            state[offset] = VISITED
+            queue[tail++] = index
+        }
+
+        for (y in cells.top until cells.bottom) {
+            for (x in cells.left until cells.right) {
+                tail = 0
+                enqueue(x, y)
+                if (tail == 0) continue
+                var head = 0
+                var canRestore = true
+                while (head < tail) {
+                    val index = queue[head++]
+                    val cx = index % columns
+                    val cy = index / columns
+                    val label = labels[index]
+                    if (cx == cells.left || cx == cells.right - 1 ||
+                        cy == cells.top || cy == cells.bottom - 1 ||
+                        label > BACKGROUND && isAdopted[label]) canRestore = false
+
+                    // Diagonal openings reach the outside too. An excluded region can connect
+                    // to the outside, but its own samples never become part of the display.
+                    for (ny in maxOf(cy - 1, cells.top)..minOf(cy + 1, cells.bottom - 1)) {
+                        for (nx in maxOf(cx - 1, cells.left)..minOf(cx + 1, cells.right - 1)) {
+                            enqueue(nx, ny)
+                        }
+                    }
+                }
+                if (canRestore) {
+                    for (i in 0 until tail) {
+                        val index = queue[i]
+                        state[localIndex(index % columns, index / columns)] = RESTORED
                     }
                 }
             }
-            if (canFill && tail <= maxCells) {
-                for (i in 0 until tail) labels[queue[i]] = component
-            }
         }
+        return state
+    }
+
+    private companion object {
+        const val UNSEEN: Byte = 0
+        const val VISITED: Byte = 1
+        const val RESTORED: Byte = 2
     }
 }
 
+private const val BACKGROUND = 0
 private const val UNVISITED = -1
+private const val EXCLUDED = -2
 private fun sigmoid(logit: Float): Double = 1.0 / (1.0 + exp(-logit.toDouble()))

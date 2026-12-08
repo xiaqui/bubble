@@ -34,7 +34,9 @@ internal class ReaderContinuity(
 
 /** A transient failure can be retried on a stable page without retrying a verified empty one. */
 internal class RecognitionRecovery {
-    private var required = false
+    var required = false
+        private set
+    val exhausted: Boolean get() = failures >= MAX_FAILURES
     private var failed: PageSignature? = null
     private var failures = 0
     private var frameFailures = 0
@@ -63,29 +65,32 @@ internal class RecognitionRecovery {
     fun ready(follow: PageFollow, candidate: PageSignature, current: PageSignature): Boolean =
         candidate.matches(current) && needsRecognition(follow, current)
 
-    fun failed(page: PageSignature?): Boolean {
+    fun failed(page: PageSignature?, held: ReadingPage? = null): Boolean {
         invalidate()
         if (page != null) {
             failures = if (failed?.compare(page) == PageMatch.SAME) failures + 1 else 1
             failed = page
         }
-        return failures >= MAX_FAILURES
+        held?.awaitFrame()
+        if (exhausted) held?.cancelSelection("retry_limit")
+        return exhausted
     }
 
     fun needsRecognition(
         follow: PageFollow, current: PageSignature?, covered: List<Box> = emptyList()
     ): Boolean {
         if (current == null || current.isBlackOutside(covered)) return false
-        if (failed != null) {
-            when (failed?.compare(current, covered)) {
-                PageMatch.CHANGED -> Unit
-                PageMatch.SAME -> if (failures >= MAX_FAILURES) return false
-                else -> return false
-            }
-        }
+        if (!mayTry(current, covered)) return false
         return if (required || !follow.active) follow.canCompare(current, covered)
         else follow.changed(current, covered)
     }
+
+    fun mayTry(current: PageSignature, covered: List<Box> = emptyList()): Boolean =
+        when (failed?.compare(current, covered)) {
+            PageMatch.SAME -> !exhausted
+            PageMatch.UNAVAILABLE -> false
+            else -> true
+        }
 
     private companion object { const val MAX_FAILURES = 3 }
 }

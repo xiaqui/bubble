@@ -1,5 +1,6 @@
 package com.xiaqui.bubble
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -42,6 +44,30 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             return bounds?.let { ModeLauncherPlacement(it, placementRevision) }
         }
 
+        private var pulse: ValueAnimator? = null
+
+        fun showPending(pending: Boolean) {
+            if (pending == (pulse != null)) return
+            if (pending) {
+                pulse = ValueAnimator.ofInt(255, 150).apply {
+                    duration = 600
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { imageAlpha = it.animatedValue as Int }
+                    start()
+                }
+            } else {
+                pulse?.cancel()
+                pulse = null
+                imageAlpha = 255
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            showPending(false)
+            super.onDetachedFromWindow()
+        }
+
         var outside: (() -> Unit)? = null
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -51,8 +77,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     }
 
     private val current = mutableListOf<WindowView>()
+    private var selectorTimeout: Runnable? = null
 
     fun clear(keepModeLauncher: Boolean = false) {
+        cancelSelectorWait()
         val views = current.filter { !keepModeLauncher || it.role != Role.MODE_LAUNCHER }
         remove(views)
     }
@@ -78,6 +106,10 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun afterModeLauncherLayout(action: () -> Unit) {
         val view = current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view ?: return
+        afterLayout(view, action)
+    }
+
+    private fun afterLayout(view: View, action: () -> Unit) {
         if (view.isLaidOut) {
             view.post(action)
             return
@@ -166,6 +198,18 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         }
     }
 
+    private fun modeButton(): ModeButton? =
+        current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton
+
+    fun modeLauncherPending(pending: Boolean) {
+        modeButton()?.showPending(pending)
+    }
+
+    private fun cancelSelectorWait() {
+        selectorTimeout?.let { modeButton()?.removeCallbacks(it) }
+        selectorTimeout = null
+    }
+
     fun modeOutsideWatcher(dismiss: (() -> Unit)?) {
         (current.firstOrNull { it.role == Role.MODE_LAUNCHER }?.view as? ModeButton)?.outside = dismiss
     }
@@ -182,13 +226,17 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     private fun remove(entries: List<WindowView>) {
         current.removeAll(entries.toSet())
-        for (entry in entries.asReversed()) runCatching { manager.removeViewImmediate(entry.view) }
+        for (entry in entries.asReversed()) {
+            (entry.view as? ModeButton)?.showPending(false)
+            runCatching { manager.removeViewImmediate(entry.view) }
+        }
     }
 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
         showControls: Boolean, avoid: Box?, previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit,
-        canGoNext: Boolean, closeImage: (() -> Unit)?
+        canGoNext: Boolean, closeImage: (() -> Unit)?,
+        canFinishImageGesture: (() -> Boolean)? = null, onImageSwipe: (ZoomImageGesture.Action) -> Unit = {}
     ) {
         val footer = if (showControls) context.dp(48).coerceAtMost(area.height / 2) else 0
         val placement = zoomPlacementAvoiding(bubble.bounds, area, footer,
@@ -197,6 +245,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             placement.scale).apply {
             contentDescription = context.getString(if (closeImage == null) R.string.next else R.string.original_size)
             setOnClickListener { (closeImage ?: next)() }
+            if (canFinishImageGesture != null) handleImageSwipe(this, canFinishImageGesture, onImageSwipe)
         }
         val controls = if (!showControls) null else LinearLayout(context).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -220,6 +269,40 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         add(panel, placement.window)
     }
 
+    private fun handleImageSwipe(
+        image: View, isCurrent: () -> Boolean, onSwipe: (ZoomImageGesture.Action) -> Unit
+    ) {
+        val gesture = ZoomImageGesture(ViewConfiguration.get(context).scaledTouchSlop)
+        image.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gesture.down(event.x, event.y)
+                    view.isPressed = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (index in 0 until event.historySize) {
+                        gesture.move(event.getHistoricalX(index), event.getHistoricalY(index))
+                    }
+                    view.isPressed = gesture.move(event.x, event.y)
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                    gesture.cancel()
+                    view.isPressed = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val action = gesture.up(event.x, event.y) { view.isAttachedToWindow && isCurrent() }
+                    view.isPressed = false
+                    when (action) {
+                        ZoomImageGesture.Action.TAP -> view.performClick()
+                        ZoomImageGesture.Action.SWIPE_UP, ZoomImageGesture.Action.SWIPE_DOWN -> onSwipe(action)
+                        ZoomImageGesture.Action.NONE -> Unit
+                    }
+                }
+            }
+            true
+        }
+    }
+
     /** Sits below Bubble's interactive windows and above BookLive to observe only reader taps. */
     fun outsideWatcher(area: Box, dismiss: () -> Unit) {
         val watcher = object : View(context) {
@@ -232,23 +315,63 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             touchable = false, watchOutside = true, rendered = false)
     }
 
-    fun selectors(area: Box, bubbles: List<Bubble>, avoid: Box? = null, selected: (Int) -> Unit) {
+    fun selectors(
+        area: Box, bubbles: List<Bubble>, avoid: Box?, onReady: ((Boolean) -> Unit)?,
+        touchTrace: ((Int, String) -> Unit)? = null, selected: (Int) -> Unit
+    ) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val targets = mutableListOf<View>()
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
             for (region in excluding(bounds, avoid)) {
-                add(selectorTarget(index, touchSlop, selected), region, rendered = false)
+                val target = selectorTarget(index, touchSlop, touchTrace, selected)
+                add(target, region, rendered = false)
+                targets.add(target)
             }
+        }
+        if (onReady != null) awaitSelectorWindows(targets, onReady)
+    }
+
+    private fun awaitSelectorWindows(targets: List<View>, onReady: (Boolean) -> Unit) {
+        val host = modeButton() ?: return
+        var pending = targets.size
+        lateinit var timeout: Runnable
+        fun complete(ready: Boolean) {
+            if (selectorTimeout !== timeout) return
+            cancelSelectorWait()
+            if (!ready) remove(current.filter { it.view in targets })
+            onReady(ready)
+        }
+
+        timeout = Runnable { complete(false) }
+        selectorTimeout = timeout
+        host.postDelayed(timeout, if (targets.isEmpty()) 0 else 1_200)
+        for (target in targets) {
+            // Each selector has an independent root. Report after every root's first draw traversal.
+            target.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    target.viewTreeObserver.removeOnPreDrawListener(this)
+                    host.postOnAnimation {
+                        if (selectorTimeout === timeout && --pending == 0) {
+                            complete(targets.all { view -> bounds(view) != null && current.any { it.view === view } })
+                        }
+                    }
+                    return true
+                }
+            })
         }
     }
 
-    private fun selectorTarget(index: Int, touchSlop: Int, selected: (Int) -> Unit) =
+    private fun selectorTarget(
+        index: Int, touchSlop: Int, touchTrace: ((Int, String) -> Unit)?, selected: (Int) -> Unit
+    ) =
         object : View(context) {
             private val gesture = TapGestureGate(touchSlop)
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        touchTrace?.invoke(index, "down")
                         gesture.down(event.x, event.y)
                         isPressed = true
                     }
@@ -260,9 +383,11 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                     MotionEvent.ACTION_UP -> {
                         val click = gesture.up(event.x, event.y)
                         isPressed = false
+                        touchTrace?.invoke(index, if (click) "up_tap" else "up_rejected")
                         if (click) performClick()
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        touchTrace?.invoke(index, "cancel")
                         gesture.cancel()
                         isPressed = false
                     }
