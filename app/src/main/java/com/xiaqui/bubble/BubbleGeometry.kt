@@ -56,6 +56,48 @@ internal fun excluding(source: Box, blocker: Box?): List<Box> {
 internal fun isTapMovement(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
     abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop
 
+/** Classifies one touch stream inside a full-auto zoom image, committing only on UP. */
+internal class ZoomImageGesture(private val touchSlop: Int) {
+    enum class Action { NONE, TAP, SWIPE_UP, SWIPE_DOWN }
+
+    private var downX = 0f
+    private var downY = 0f
+    private var maxHorizontal = 0f
+    private var moved = false
+    private var active = false
+
+    fun down(x: Float, y: Float) {
+        downX = x
+        downY = y
+        maxHorizontal = 0f
+        moved = false
+        active = true
+    }
+
+    fun move(x: Float, y: Float): Boolean {
+        val horizontal = abs(x - downX)
+        maxHorizontal = maxOf(maxHorizontal, horizontal)
+        moved = moved || !isTapMovement(horizontal, y - downY, touchSlop)
+        return active && !moved
+    }
+
+    fun cancel() { active = false }
+
+    fun up(x: Float, y: Float, isCurrent: () -> Boolean): Action {
+        if (!active) return Action.NONE
+        move(x, y)
+        active = false
+        val vertical = y - downY
+        val action = when {
+            !moved -> Action.TAP
+            abs(vertical) <= touchSlop || abs(vertical) < 1.5f * maxHorizontal -> Action.NONE
+            vertical < 0 -> Action.SWIPE_UP
+            else -> Action.SWIPE_DOWN
+        }
+        return if (action != Action.NONE && isCurrent()) action else Action.NONE
+    }
+}
+
 internal class TapGestureGate(private val touchSlop: Int) {
     private var downX = 0f
     private var downY = 0f

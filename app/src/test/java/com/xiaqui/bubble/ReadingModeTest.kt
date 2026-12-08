@@ -15,6 +15,13 @@ class ReadingModeTest {
         }
     }
 
+    @Test fun onlyNormalFullAutoReadingEnablesImageSwipes() {
+        assertTrue(ReadingMode.FULL_AUTO.allowsImageSwipe(normalReading = true))
+        assertFalse(ReadingMode.FULL_AUTO.allowsImageSwipe(normalReading = false))
+        assertFalse(ReadingMode.SELECT_BUBBLE.allowsImageSwipe(normalReading = true))
+        assertFalse(ReadingMode.SELECT_BUBBLE.allowsImageSwipe(normalReading = false))
+    }
+
     @Test fun activationSnapshotsThePreferenceAndPauseDoesNotApplyAnEdit() {
         val zoom = ZoomModeRevision()
         val selectedToken = zoom.enable(ReadingMode.SELECT_BUBBLE)

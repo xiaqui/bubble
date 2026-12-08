@@ -235,7 +235,8 @@ internal class BubbleWindows(private val context: Context, private val manager: 
     fun zoom(
         area: Box, image: Bitmap, bubble: Bubble, canGoBack: Boolean, requestedScale: Float,
         showControls: Boolean, avoid: Box?, previous: () -> Unit, next: () -> Unit, dismiss: () -> Unit,
-        canGoNext: Boolean, closeImage: (() -> Unit)?
+        canGoNext: Boolean, closeImage: (() -> Unit)?,
+        canFinishImageGesture: (() -> Boolean)? = null, onImageSwipe: (ZoomImageGesture.Action) -> Unit = {}
     ) {
         val footer = if (showControls) context.dp(48).coerceAtMost(area.height / 2) else 0
         val placement = zoomPlacementAvoiding(bubble.bounds, area, footer,
@@ -244,6 +245,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             placement.scale).apply {
             contentDescription = context.getString(if (closeImage == null) R.string.next else R.string.original_size)
             setOnClickListener { (closeImage ?: next)() }
+            if (canFinishImageGesture != null) handleImageSwipe(this, canFinishImageGesture, onImageSwipe)
         }
         val controls = if (!showControls) null else LinearLayout(context).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -265,6 +267,40 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             controls?.let { addView(it, layout(placement.controls)) }
         }
         add(panel, placement.window)
+    }
+
+    private fun handleImageSwipe(
+        image: View, isCurrent: () -> Boolean, onSwipe: (ZoomImageGesture.Action) -> Unit
+    ) {
+        val gesture = ZoomImageGesture(ViewConfiguration.get(context).scaledTouchSlop)
+        image.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    gesture.down(event.x, event.y)
+                    view.isPressed = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (index in 0 until event.historySize) {
+                        gesture.move(event.getHistoricalX(index), event.getHistoricalY(index))
+                    }
+                    view.isPressed = gesture.move(event.x, event.y)
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                    gesture.cancel()
+                    view.isPressed = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val action = gesture.up(event.x, event.y) { view.isAttachedToWindow && isCurrent() }
+                    view.isPressed = false
+                    when (action) {
+                        ZoomImageGesture.Action.TAP -> view.performClick()
+                        ZoomImageGesture.Action.SWIPE_UP, ZoomImageGesture.Action.SWIPE_DOWN -> onSwipe(action)
+                        ZoomImageGesture.Action.NONE -> Unit
+                    }
+                }
+            }
+            true
+        }
     }
 
     /** Sits below Bubble's interactive windows and above BookLive to observe only reader taps. */

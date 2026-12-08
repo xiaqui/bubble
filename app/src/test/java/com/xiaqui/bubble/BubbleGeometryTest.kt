@@ -7,6 +7,53 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BubbleGeometryTest {
+    @Test fun aShortImageTapCompletesExactlyOnce() {
+        val gesture = ZoomImageGesture(8)
+        gesture.down(10f, 30f)
+        assertTrue(gesture.move(14f, 26f))
+        assertEquals(ZoomImageGesture.Action.TAP, gesture.up(14f, 26f) { true })
+        assertEquals(ZoomImageGesture.Action.NONE, gesture.up(14f, 26f) { true })
+    }
+
+    @Test fun verticalImageSwipesCommitAtUpAndNeverTapTheLastCandidate() {
+        val gesture = ZoomImageGesture(8)
+        for ((endY, expected) in listOf(10f to ZoomImageGesture.Action.SWIPE_UP,
+            90f to ZoomImageGesture.Action.SWIPE_DOWN)) {
+            gesture.down(50f, 50f)
+            assertFalse(gesture.move(54f, endY))
+            assertEquals(expected, gesture.up(54f, endY) { true })
+            assertEquals(ZoomImageGesture.Action.NONE, gesture.up(54f, endY) { true })
+        }
+    }
+
+    @Test fun horizontalDiagonalAndOutAndBackMotionDoNotTapOrSwipe() {
+        val gesture = ZoomImageGesture(8)
+        for ((endX, endY) in listOf(85f to 50f, 78f to 79f)) {
+            gesture.down(50f, 50f)
+            assertEquals(ZoomImageGesture.Action.NONE, gesture.up(endX, endY) { true })
+        }
+        gesture.down(50f, 50f)
+        gesture.move(50f, 18f)
+        assertEquals(ZoomImageGesture.Action.NONE, gesture.up(50f, 50f) { true })
+    }
+
+    @Test fun cancellationAndLostWindowValidityPreventGestureCompletion() {
+        val gesture = ZoomImageGesture(8)
+        val zoom = ZoomModeRevision()
+        val token = zoom.enable()
+        gesture.down(50f, 50f)
+        gesture.move(50f, 20f)
+        gesture.cancel() // CANCEL and either pointer-change event call the same gate.
+        assertEquals(ZoomImageGesture.Action.NONE, gesture.up(50f, 8f) { true })
+
+        gesture.down(50f, 50f)
+        zoom.refresh()
+        assertEquals(ZoomImageGesture.Action.NONE, gesture.up(50f, 10f) { zoom.accepts(token) })
+        gesture.down(50f, 50f)
+        zoom.disable()
+        assertEquals(ZoomImageGesture.Action.NONE, gesture.up(50f, 50f) { zoom.active })
+    }
+
     @Test fun letterboxClipsPaddingAndRestoresSourceCoordinates() {
         val mapping = Letterbox(200, 100, 100, 100)
         assertEquals(Box(0, 25, 100, 75), mapping.content)

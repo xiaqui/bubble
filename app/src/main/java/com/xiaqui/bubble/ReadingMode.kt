@@ -9,6 +9,8 @@ internal enum class ReadingMode(val preference: String, val expandsOnRecognition
     val closesOnImageTap: Boolean get() = this == SELECT_BUBBLE
     val allowsPageTurn: Boolean get() = this == FULL_AUTO
 
+    fun allowsImageSwipe(normalReading: Boolean): Boolean = normalReading && this == FULL_AUTO
+
     fun nextEnabled(hasNext: Boolean): Boolean = hasNext || allowsPageTurn
 
     companion object {

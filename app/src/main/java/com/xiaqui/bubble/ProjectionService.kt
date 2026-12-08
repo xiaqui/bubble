@@ -900,9 +900,15 @@ class ProjectionService : Service() {
                 }
             }
             val mode = zoomMode.mode
+            val gestureGeneration = windowGeneration
+            val gestureModeToken = zoomMode.token
             fun currentOverlay() = reading === selected && bubbleVisible && !busy
             val closeImage: (() -> Unit)? = if (mode.closesOnImageTap) {
                 { if (currentOverlay()) showModeWaiting(reason = "zoom_image_tap") }
+            } else null
+            val canFinishImageGesture: (() -> Boolean)? = if (mode.allowsImageSwipe(readerContinuity != null)) {
+                { accepts(gestureGeneration, gestureModeToken) && currentOverlay() &&
+                    !selected.page.awaitingFrame && atTarget() }
             } else null
             windows.zoom(area, selected.shot.bitmap, selected.selection.current,
                 selected.selection.hasPrevious, zoomScale, !normalMode || showControls,
@@ -926,7 +932,12 @@ class ProjectionService : Service() {
                             showLauncher()
                         }
                     }
-                }, canGoNext = mode.nextEnabled(selected.selection.hasNext), closeImage = closeImage)
+                }, canGoNext = mode.nextEnabled(selected.selection.hasNext), closeImage = closeImage,
+                canFinishImageGesture = canFinishImageGesture, onImageSwipe = { action ->
+                    val reason = if (action == ZoomImageGesture.Action.SWIPE_UP) "zoom_image_swipe_up"
+                    else "zoom_image_swipe_down"
+                    showModeWaiting(reason = reason)
+                })
             if (normalMode) {
                 addModeLauncher()
                 windows.modeOutsideWatcher {
