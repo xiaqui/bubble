@@ -2,6 +2,8 @@ package com.xiaqui.bubble
 
 import android.app.Activity
 import android.app.AppOpsManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -37,6 +39,7 @@ internal fun SharedPreferences.readingMode(): ReadingMode =
     ReadingMode.fromPreference(runCatching { getString(READING_MODE, null) }.getOrNull())
 
 class MainActivity : Activity() {
+    private lateinit var recordTrace: CheckBox
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
     private lateinit var showControls: CheckBox
@@ -163,6 +166,20 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        recordTrace = CheckBox(this).apply {
+            id = R.id.reading_trace_checkbox
+            setText(R.string.reading_trace_record)
+        }
+        controls.addView(recordTrace)
+        button(R.string.reading_trace_copy) {
+            val trace = ReadingTrace.copyText()
+            if (trace != null) {
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(getString(R.string.reading_trace_copy), trace))
+            }
+            Toast.makeText(this, if (trace == null) R.string.reading_trace_empty else R.string.reading_trace_copied,
+                Toast.LENGTH_SHORT).show()
+        }
         button(R.string.start_reader) { askForProjection(READER) }
         button(R.string.start_demo) { askForProjection(DEMO) }
         resumeReader = Button(this).apply {
@@ -234,7 +251,9 @@ class MainActivity : Activity() {
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
             .putExtra(ProjectionService.ZOOM_LEVEL, ZoomLevels.index(zoom.selectedItemPosition))
             .putExtra(ProjectionService.SHOW_CONTROLS, showControls.isChecked)
+            .putExtra(ProjectionService.RECORD_TRACE, launch != null && recordTrace.isChecked)
             .putExtra(ProjectionService.BOOK_TURN, !demo && bookTurn?.isChecked == true)
+        recordTrace.isChecked = false
         stopService(Intent(this, ProjectionService::class.java))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         if (demo) startActivity(Intent(this, DemoActivity::class.java))

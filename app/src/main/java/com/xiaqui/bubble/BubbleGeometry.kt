@@ -289,6 +289,8 @@ internal class PageSignature private constructor(
     private val width: Int, private val height: Int, private val samples: IntArray,
     val modeButton: Box?
 ) {
+    internal var traceFrame: TraceFrame? = null
+
     // Masked samples are never evidence that a protected or otherwise black frame is readable.
     val isBlack get() = samples.count { it > 12 } < samples.size / 25
 
@@ -316,12 +318,20 @@ internal class PageSignature private constructor(
     fun compare(
         current: PageSignature?, covered: List<Box> = emptyList(), strict: Boolean = false
     ): PageMatch {
-        if (current == null || current.isBlack || width != current.width || height != current.height)
+        val trace = current?.traceFrame
+        val mode = if (strict) "strict" else "normal"
+        val blackFrame = current?.isBlack == true
+        if (current == null || blackFrame || width != current.width || height != current.height) {
+            trace?.event("compare", "mode=$mode result=UNAVAILABLE compared=0 changed=0 max_delta=0 reason=" +
+                if (blackFrame) "black_frame" else "dimensions")
             return PageMatch.UNAVAILABLE
+        }
         var compared = 0
         var changed = 0
         var previousLit = 0
         var currentLit = 0
+        var maxDifference = 0
+        val differences = if (trace == null) null else mutableListOf<String>()
         val masked = modeButton != null || current.modeButton != null
         val threshold = if (strict) 13 else 30
         for (index in samples.indices) {
@@ -333,14 +343,29 @@ internal class PageSignature private constructor(
             compared++
             if (samples[index] > 12) previousLit++
             if (current.samples[index] > 12) currentLit++
-            if (abs(samples[index] - current.samples[index]) >= threshold) changed++
+            val difference = abs(samples[index] - current.samples[index])
+            if (difference >= threshold) changed++
+            if (differences != null && difference > 0 && differences.size < 4) differences.add("$x,$y:$difference")
+            if (trace != null) maxDifference = maxOf(maxDifference, difference)
         }
         val blackLimit = samples.size / 25
         val minimum = if (strict || masked && covered.isEmpty()) samples.size / 2 else blackLimit
-        if (compared < minimum || masked && (previousLit < blackLimit || currentLit < blackLimit))
-            return PageMatch.UNAVAILABLE
+        val reason = when {
+            compared < minimum -> "too_few_samples"
+            masked && (previousLit < blackLimit || currentLit < blackLimit) -> "black_outside_mask"
+            else -> null
+        }
         val different = if (strict) changed > 0 else changed * 100 >= compared * 12
-        return if (different) PageMatch.CHANGED else PageMatch.SAME
+        val result = when {
+            reason != null -> PageMatch.UNAVAILABLE
+            different -> PageMatch.CHANGED
+            else -> PageMatch.SAME
+        }
+        trace?.event("compare", "mode=$mode result=$result reason=$reason " +
+            "compared=$compared changed=$changed max_delta=$maxDifference spots=$differences " +
+            "baseline_request=${traceFrame?.requestId} " +
+            "old_button=$modeButton new_button=${current.modeButton} covered=${covered.take(6)}")
+        return result
     }
 
     companion object {

@@ -72,7 +72,7 @@ internal class RecognitionRecovery {
             failed = page
         }
         held?.awaitFrame()
-        if (exhausted) held?.cancelSelection()
+        if (exhausted) held?.cancelSelection("retry_limit")
         return exhausted
     }
 

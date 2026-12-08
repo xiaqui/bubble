@@ -6,4 +6,5 @@
     <item name="reading_select_bubble" type="id" />
     <item name="zoom_level" type="id" />
     <item name="book_turn_opt_in" type="id" />
+    <item name="reading_trace_checkbox" type="id" />
 </resources>

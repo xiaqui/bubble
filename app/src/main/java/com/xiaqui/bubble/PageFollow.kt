@@ -41,7 +41,7 @@ internal class PageFollow {
         val previous = submitted
         val selectionRecovery = selectionCapture || held?.hasPendingSelection() == true
         val autoExpand = !selectionRecovery && (previous == null || previous.compare(captured) == PageMatch.CHANGED)
-        held?.cancelSelection()
+        held?.cancelSelection("replacement")
         submitted(captured)
         return if (autoExpand) Adoption.NEW_PAGE else Adoption.KEEP_ORIGINAL
     }
@@ -80,30 +80,38 @@ internal class PageFollow {
 internal class ReadingPage(
     private val signature: PageSignature,
     val selection: BubbleSelection,
+    private val traceSelection: ((String, Int) -> Unit)? = null,
     private val elapsedRealtime: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     private var pendingSelection: PendingSelection? = null
 
     fun beginSelection(index: Int, validMs: Long) {
+        cancelSelection("superseded")
         pendingSelection = PendingSelection(index, elapsedRealtime() + validMs)
+        traceSelection?.invoke("registered", index)
     }
 
     private fun pending(): PendingSelection? {
         val pending = pendingSelection ?: return null
         if (elapsedRealtime() < pending.expiresAt) return pending
-        cancelSelection()
+        cancelSelection("expired")
         return null
     }
 
     fun hasPendingSelection(): Boolean = pending() != null
 
-    fun cancelSelection() { pendingSelection = null }
+    fun cancelSelection(reason: String = "cancelled") {
+        val pending = pendingSelection ?: return
+        pendingSelection = null
+        traceSelection?.invoke(reason, pending.index)
+    }
 
     fun applyPendingSelection(): Boolean {
         if (awaitingFrame) return false
         val pending = pending() ?: return false
-        cancelSelection()
+        pendingSelection = null
         selection.select(pending.index)
+        traceSelection?.invoke("applied_after_recovery", pending.index)
         return true
     }
 
@@ -125,10 +133,9 @@ internal class ReadingPage(
         return true
     }
 
-    fun select(frame: PageSignature?, index: Int): Boolean {
-        if (!confirm(frame)) return false
+    fun selectConfirmed(index: Int) {
+        awaitingFrame = false
         selection.select(index)
-        return true
     }
 }
 
@@ -136,18 +143,22 @@ internal class ReadingPage(
 internal class DirectSelectionCheck(
     private val page: ReadingPage,
     private val index: Int,
-    private var mayRecheck: Boolean = true
+    private var mayRecheck: Boolean = true,
+    private val onCompared: ((PageMatch) -> Unit)? = null
 ) {
     fun inspect(
         current: PageSignature?, showSelection: () -> Unit, recheck: () -> Unit,
         changed: () -> Unit, unavailable: () -> Unit
     ) {
-        if (page.select(current, index)) {
+        val match = page.compare(current)
+        onCompared?.invoke(match)
+        if (match == PageMatch.SAME) {
+            page.selectConfirmed(index)
             showSelection()
         } else if (mayRecheck) {
             mayRecheck = false
             recheck()
-        } else if (page.compare(current) == PageMatch.UNAVAILABLE) {
+        } else if (match == PageMatch.UNAVAILABLE) {
             unavailable()
         } else {
             changed()

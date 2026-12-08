@@ -281,14 +281,14 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
     fun selectors(
         area: Box, bubbles: List<Bubble>, avoid: Box?, onReady: ((Boolean) -> Unit)?,
-        selected: (Int) -> Unit
+        touchTrace: ((Int, String) -> Unit)? = null, selected: (Int) -> Unit
     ) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         val targets = mutableListOf<View>()
         for (index in bubbleTouchOrder(bubbles)) {
             val bounds = bubbles[index].bounds.intersect(area) ?: continue
             for (region in excluding(bounds, avoid)) {
-                val target = selectorTarget(index, touchSlop, selected)
+                val target = selectorTarget(index, touchSlop, touchTrace, selected)
                 add(target, region, rendered = false)
                 targets.add(target)
             }
@@ -326,13 +326,16 @@ internal class BubbleWindows(private val context: Context, private val manager: 
         }
     }
 
-    private fun selectorTarget(index: Int, touchSlop: Int, selected: (Int) -> Unit) =
+    private fun selectorTarget(
+        index: Int, touchSlop: Int, touchTrace: ((Int, String) -> Unit)?, selected: (Int) -> Unit
+    ) =
         object : View(context) {
             private val gesture = TapGestureGate(touchSlop)
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        touchTrace?.invoke(index, "down")
                         gesture.down(event.x, event.y)
                         isPressed = true
                     }
@@ -344,9 +347,11 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                     MotionEvent.ACTION_UP -> {
                         val click = gesture.up(event.x, event.y)
                         isPressed = false
+                        touchTrace?.invoke(index, if (click) "up_tap" else "up_rejected")
                         if (click) performClick()
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        touchTrace?.invoke(index, "cancel")
                         gesture.cancel()
                         isPressed = false
                     }
