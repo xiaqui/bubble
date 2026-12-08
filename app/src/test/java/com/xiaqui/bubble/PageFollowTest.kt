@@ -47,40 +47,133 @@ class PageFollowTest {
         }
     }
 
-    @Test fun pendingTapSurvivesSuspectPageThroughStabilizationAndResultVerification() {
+    private inner class SelectionRecovery {
+        var now = 0L
         val follow = PageFollow()
         val recovery = RecognitionRecovery()
-        assertEquals(PageFollow.Adoption.NEW_PAGE, follow.complete(null, pageA, pageA))
-        val selection = candidates()
-        val held = ReadingPage(pageA, selection)
-        val tap = DirectSelectionCheck(held, 2, mayRecheck = false)
-        var recheckSelection = false
-        tap.inspect(pageB, showSelection = { error("unverified selection") }, recheck = { error("recheck") },
-            changed = { recheckSelection = true }, unavailable = { error("available frame expected") })
-        assertTrue(recheckSelection)
-        held.awaitFrame()
-        assertEquals(PageFollow.Preparation.READY, follow.prepare(held, pageB, null, recovery))
-        assertEquals(PageFollow.Preparation.READY, follow.prepare(held, pageB, pageB, recovery))
-        assertEquals(0, selection.currentIndex)
-        assertEquals(PageFollow.Adoption.RESTORED, follow.complete(held, pageB, pageA, selectingOriginal = recheckSelection))
-        assertTrue(tap.applyToConfirmed(held))
-        assertEquals(2, selection.currentIndex)
-        assertFalse(follow.changed(pageA))
+        val held = ReadingPage(pageA, candidates()) { now }
+        val opened = mutableListOf<Int>()
+        var inferences = 0
+        var firstCandidateOpenings = 0
+
+        init { assertEquals(PageFollow.Adoption.NEW_PAGE, follow.complete(null, pageA, pageA)) }
+
+        fun tap(index: Int, first: PageSignature?, second: PageSignature?) {
+            held.beginSelection(index, 8_000)
+            val check = DirectSelectionCheck(held, index)
+            for (frame in listOf(first, second)) {
+                check.inspect(frame, showSelection = { error("unexpected direct selection") }, recheck = {},
+                    changed = { held.awaitFrame() }, unavailable = { retry() })
+            }
+        }
+
+        fun retry(failed: PageSignature? = null) {
+            recovery.failed(failed, held)
+            if (failed == null) now += recovery.frameUnavailable(900)
+        }
+
+        fun monitor(frame: PageSignature): Boolean {
+            if (!follow.restore(held, frame)) return false
+            resume()
+            return true
+        }
+
+        private fun resume() {
+            recovery.reset()
+            if (held.applyPendingSelection()) opened += held.selection.currentIndex
+        }
+
+        fun stabilize(first: PageSignature, second: PageSignature?, observed: PageSignature?) {
+            assertEquals(PageFollow.Preparation.READY, follow.prepare(held, first, null, recovery))
+            if (second == null) {
+                retry()
+                return
+            }
+            when (follow.prepare(held, second, first, recovery)) {
+                PageFollow.Preparation.UNSTABLE -> retry(first)
+                PageFollow.Preparation.RESTORED -> resume()
+                PageFollow.Preparation.READY -> {
+                    inferences++
+                    when (follow.complete(held, second, observed)) {
+                        PageFollow.Adoption.REJECTED -> retry(second)
+                        PageFollow.Adoption.RESTORED -> resume()
+                        PageFollow.Adoption.NEW_PAGE -> firstCandidateOpenings++
+                        PageFollow.Adoption.KEEP_ORIGINAL -> Unit
+                    }
+                }
+                PageFollow.Preparation.IDLE -> error("unexpected idle capture")
+            }
+        }
     }
 
-    @Test fun tapTriggeredRecoveryForDifferentPixelsKeepsOriginalAndCannotReuseTheIndex() {
-        val follow = PageFollow()
-        val recovery = RecognitionRecovery()
-        follow.complete(null, pageA, pageA)
-        val held = ReadingPage(pageA, candidates())
-        held.awaitFrame()
-        val tap = DirectSelectionCheck(held, 2)
-        assertEquals(PageFollow.Preparation.READY, follow.prepare(held, pageB, pageB, recovery))
-        assertEquals(PageFollow.Adoption.KEEP_ORIGINAL, follow.complete(held, pageB, pageB, selectingOriginal = true))
+    @Test fun twoMissingDirectFramesKeepTheTapForTheRecoveryMonitor() {
+        val session = SelectionRecovery()
+        session.tap(2, null, null)
+        assertTrue(session.held.awaitingFrame)
+        assertTrue(session.monitor(pageA))
+        assertTrue(session.monitor(pageA))
+        assertEquals(listOf(2), session.opened)
+        assertEquals(0, session.inferences)
+        assertEquals(0, session.firstCandidateOpenings)
+    }
+
+    @Test fun missingOrUnstableReplacementFramesKeepTheTapForTheRecoveryMonitor() {
+        for (second in listOf(null, pageC)) {
+            val session = SelectionRecovery()
+            session.tap(2, pageB, pageB)
+            session.stabilize(pageB, second, observed = null)
+            assertTrue(session.monitor(pageA))
+            assertEquals(listOf(2), session.opened)
+            assertEquals(0, session.inferences)
+            assertEquals(0, session.firstCandidateOpenings)
+        }
+    }
+
+    @Test fun rejectedInferenceKeepsTheTapForTheRecoveryMonitor() {
+        val session = SelectionRecovery()
+        session.tap(2, pageB, pageB)
+        session.stabilize(pageB, pageB, observed = null)
+        assertTrue(session.monitor(pageA))
+        assertEquals(listOf(2), session.opened)
+        assertEquals(1, session.inferences)
+        assertEquals(0, session.firstCandidateOpenings)
+    }
+
+    @Test fun replacementAfterRetryStaysAtOriginalSizeAndDropsTheOldIndex() {
+        val session = SelectionRecovery()
+        session.tap(2, pageB, pageB)
+        session.stabilize(pageB, null, observed = null)
+        assertFalse(session.monitor(pageB))
+        session.stabilize(pageB, pageB, observed = pageB)
+        assertFalse(session.held.hasPendingSelection())
+        assertEquals(emptyList<Int>(), session.opened)
+        assertEquals(1, session.inferences)
+        assertEquals(0, session.firstCandidateOpenings)
         val replacement = ReadingPage(pageB, candidates())
-        assertFalse(tap.applyToConfirmed(replacement))
-        assertEquals(0, replacement.selection.currentIndex)
-        assertEquals(PageFollow.Adoption.NEW_PAGE, follow.complete(replacement, pageC, pageC))
+        assertFalse(replacement.applyPendingSelection())
+        assertEquals(PageFollow.Adoption.NEW_PAGE, session.follow.complete(replacement, pageC, pageC))
+    }
+
+    @Test fun newerTapSupersedesOldTapDuringRecovery() {
+        val session = SelectionRecovery()
+        session.tap(2, null, null)
+        session.tap(1, null, null)
+        assertTrue(session.monitor(pageA))
+        assertEquals(listOf(1), session.opened)
+    }
+
+    @Test fun expiredExhaustedAndCancelledTapsDoNotReopenABubble() {
+        for (cancel in listOf<(SelectionRecovery) -> Unit>(
+            { it.now = 8_000 },
+            { repeat(3) { _ -> it.retry(pageB) }; assertTrue(it.recovery.exhausted) },
+            { it.held.cancelSelection(); it.follow.reset() }
+        )) {
+            val session = SelectionRecovery()
+            session.tap(2, null, null)
+            cancel(session)
+            assertTrue(session.monitor(pageA))
+            assertEquals(emptyList<Int>(), session.opened)
+        }
     }
 
     @Test fun alternatingFramesUseExistingRetryBudgetBeforeAnotherInference() {

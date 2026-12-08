@@ -442,7 +442,7 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun capture(automatic: Boolean = false, selectionCheck: DirectSelectionCheck? = null) {
+    private fun capture(automatic: Boolean = false) {
         if (busy || !checkSession()) return
         val normalMode = !fixed && !diagnostics
         if (automatic && normalMode && !zoomMode.active) return
@@ -461,6 +461,7 @@ class ProjectionService : Service() {
         checking = false
         val generation = ++windowGeneration
         if (automatic && readerContinuity != null) reading?.page?.awaitFrame() else recycleReading()
+        val selectionCapture = reading?.page?.hasPendingSelection() == true
         indicateRecognition { waiting() }
         modeContentAvoid = null
         bubbleVisible = false
@@ -487,9 +488,9 @@ class ProjectionService : Service() {
                     pageFollow.prepare(reading?.page, candidate, null, recovery)
                 } else if (pageFollow.changed(candidate)) PageFollow.Preparation.READY else PageFollow.Preparation.IDLE
                 when (preparation) {
-                    PageFollow.Preparation.RESTORED -> resumeHeldPage(selectionCheck)
+                    PageFollow.Preparation.RESTORED -> resumeHeldPage()
                     PageFollow.Preparation.READY -> main.postDelayed({
-                        requestShot(source, started, target, stamp, candidate, generation, modeToken, selectionCheck)
+                        requestShot(source, started, target, stamp, candidate, generation, modeToken, selectionCapture)
                     }, PAGE_SETTLE_MS)
                     else -> {
                         settleIdleRecognition(candidate)
@@ -503,7 +504,7 @@ class ProjectionService : Service() {
     private fun requestShot(
         source: CaptureFrames, started: Long, target: Foreground, stamp: Long,
         candidate: PageSignature?, generation: Int, modeToken: Int?,
-        selectionCheck: DirectSelectionCheck? = null
+        selectionCapture: Boolean = false
     ) {
         requestPageFrame(source, target, stamp, generation, modeToken, captureStarted = started) { signature, shot ->
             if (shot == null || signature == null) {
@@ -516,7 +517,7 @@ class ProjectionService : Service() {
                 if (preparation != PageFollow.Preparation.READY) {
                     shot.bitmap.recycle()
                     when (preparation) {
-                        PageFollow.Preparation.RESTORED -> resumeHeldPage(selectionCheck)
+                        PageFollow.Preparation.RESTORED -> resumeHeldPage()
                         PageFollow.Preparation.UNSTABLE -> retryReading(candidate)
                         else -> {
                             settleIdleRecognition(signature)
@@ -533,15 +534,15 @@ class ProjectionService : Service() {
             if (modeToken != null && readerContinuity == null) pageFollow.submitted(signature)
             worker.post {
                 analyze(shot, source, started, target, stamp, generation, modeToken,
-                    automatic = candidate != null, selectionCheck = selectionCheck)
+                    automatic = candidate != null, selectionCapture = selectionCapture)
             }
         }
     }
 
-    private fun resumeHeldPage(selectionCheck: DirectSelectionCheck? = null) {
+    private fun resumeHeldPage() {
         val held = checkNotNull(reading)
         recovery.reset()
-        if (selectionCheck?.applyToConfirmed(held.page) == true) {
+        if (held.page.applyPendingSelection()) {
             waitingMessage = null
             busy = false
             showBubble()
@@ -565,9 +566,7 @@ class ProjectionService : Service() {
     }
 
     private fun retryReading(failed: PageSignature? = null, missingFrame: Boolean = failed == null) {
-        val held = reading
-        held?.page?.awaitFrame()
-        val exhausted = recovery.failed(failed)
+        val exhausted = recovery.failed(failed, reading?.page)
         indicateRecognition { failed(exhausted) }
         val pollDelayMs = if (missingFrame) recovery.frameUnavailable(PAGE_POLL_MS) else PAGE_POLL_MS
         showLauncher(if (exhausted) R.string.reading_retry_exhausted else null, pollDelayMs)
@@ -681,7 +680,7 @@ class ProjectionService : Service() {
 
     private fun analyze(
         shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long,
-        generation: Int, modeToken: Int?, automatic: Boolean, selectionCheck: DirectSelectionCheck?
+        generation: Int, modeToken: Int?, automatic: Boolean, selectionCapture: Boolean
     ) {
         if (!accepts(generation, modeToken) || !canReadFrame(target, requestStamp, generation, modeToken)) {
             shot.bitmap.recycle()
@@ -740,11 +739,11 @@ class ProjectionService : Service() {
                     return@requestPageFrame
                 }
                 val adoption = if (readerContinuity != null) {
-                    pageFollow.complete(reading?.page, shot.signature, current, selectingOriginal = selectionCheck != null)
+                    pageFollow.complete(reading?.page, shot.signature, current, selectionCapture = selectionCapture)
                 } else null
                 if (adoption == PageFollow.Adoption.RESTORED) {
                     shot.bitmap.recycle()
-                    resumeHeldPage(selectionCheck)
+                    resumeHeldPage()
                     return@requestPageFrame
                 }
                 val accepted = adoption?.let { it != PageFollow.Adoption.REJECTED } ?: shot.signature.matches(current)
@@ -804,7 +803,7 @@ class ProjectionService : Service() {
                 return
             }
             recycleReading()
-            reading = Reading(shot, ReadingPage(shot.signature, BubbleSelection(sorted)))
+            reading = Reading(shot, ReadingPage(shot.signature, BubbleSelection(sorted), SystemClock::elapsedRealtime))
             checkAfter = SystemClock.elapsedRealtime() + 600
             if (zoomMode.mode.expandsOnRecognition && !keepOriginal) {
                 showBubble()
@@ -920,13 +919,19 @@ class ProjectionService : Service() {
         indicateRecognition { waiting() }
         modeContentAvoid = null
         window { windows.clear(keepModeLauncher = true) }
+        if (readerContinuity != null) selected.page.beginSelection(index, SELECTION_VALID_MS)
         val check = DirectSelectionCheck(selected.page, index, mayRecheck = readerContinuity != null)
         fun verifySelection() {
             if (!accepts(generation, modeToken) || reading !== selected || !atTarget()) return
             requestPageFrame(source, target, stamp, generation, modeToken) { signature, _ ->
                 if (reading !== selected || !atTarget()) return@requestPageFrame
+                if (readerContinuity != null && !selected.page.hasPendingSelection()) {
+                    retryReading()
+                    return@requestPageFrame
+                }
                 check.inspect(signature, showSelection = {
                     if (readerContinuity != null) {
+                        selected.page.cancelSelection()
                         recovery.reset()
                         waitingMessage = null
                     }
@@ -937,7 +942,7 @@ class ProjectionService : Service() {
                 }, changed = {
                     busy = false
                     if (readerContinuity != null) {
-                        capture(automatic = true, selectionCheck = check)
+                        capture(automatic = true)
                     } else {
                         val queued = pageFollow.noteKnownChange()
                         recycleReading()
@@ -1023,6 +1028,7 @@ class ProjectionService : Service() {
     private fun recycleReading() {
         val previous = reading ?: return
         reading = null
+        previous.page.cancelSelection()
         if (!previous.shot.bitmap.isRecycled) previous.shot.bitmap.recycle()
     }
 
@@ -1036,6 +1042,7 @@ class ProjectionService : Service() {
 
     private fun turnPage(selected: Reading) {
         if (selected.page.awaitingFrame || !zoomMode.mode.allowsPageTurn || !atTarget()) return
+        selected.page.cancelSelection()
         val target = checkNotNull(foreground)
         val demoToken = if (demo && Build.VERSION.SDK_INT != 23) DemoActivity.currentPageToken() else null
         val reader = confirmedReader?.takeIf { bookTurn && bookWindow(target) === it }
@@ -1258,6 +1265,8 @@ class ProjectionService : Service() {
         private const val LOCKED_POLL_MS = 5_000L
         private const val CONFIRM_WINDOW_MS = 15_000L
         private const val PAGE_POLL_MS = 900L
+        // Covers two direct frame timeouts and the first backed-off recovery poll.
+        private const val SELECTION_VALID_MS = 8_000L
         private const val PAGE_SETTLE_MS = 200L
         private const val CHANNEL = "projection"
     }

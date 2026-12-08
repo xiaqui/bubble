@@ -34,12 +34,14 @@ internal class PageFollow {
 
     /** Verify the analyzed bitmap and recover the held page if it returned during inference. */
     fun complete(
-        held: ReadingPage?, captured: PageSignature, observed: PageSignature?, selectingOriginal: Boolean = false
+        held: ReadingPage?, captured: PageSignature, observed: PageSignature?, selectionCapture: Boolean = false
     ): Adoption {
         if (restore(held, observed)) return Adoption.RESTORED
         if (!captured.matchesForTurn(observed)) return Adoption.REJECTED
         val previous = submitted
-        val autoExpand = !selectingOriginal && (previous == null || previous.compare(captured) == PageMatch.CHANGED)
+        val selectionRecovery = selectionCapture || held?.hasPendingSelection() == true
+        val autoExpand = !selectionRecovery && (previous == null || previous.compare(captured) == PageMatch.CHANGED)
+        held?.cancelSelection()
         submitted(captured)
         return if (autoExpand) Adoption.NEW_PAGE else Adoption.KEEP_ORIGINAL
     }
@@ -77,8 +79,36 @@ internal class PageFollow {
 /** The selection and its proof always refer to the same captured bitmap. */
 internal class ReadingPage(
     private val signature: PageSignature,
-    val selection: BubbleSelection
+    val selection: BubbleSelection,
+    private val elapsedRealtime: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
+    private var pendingSelection: PendingSelection? = null
+
+    fun beginSelection(index: Int, validMs: Long) {
+        pendingSelection = PendingSelection(index, elapsedRealtime() + validMs)
+    }
+
+    private fun pending(): PendingSelection? {
+        val pending = pendingSelection ?: return null
+        if (elapsedRealtime() < pending.expiresAt) return pending
+        cancelSelection()
+        return null
+    }
+
+    fun hasPendingSelection(): Boolean = pending() != null
+
+    fun cancelSelection() { pendingSelection = null }
+
+    fun applyPendingSelection(): Boolean {
+        if (awaitingFrame) return false
+        val pending = pending() ?: return false
+        cancelSelection()
+        selection.select(pending.index)
+        return true
+    }
+
+    private data class PendingSelection(val index: Int, val expiresAt: Long)
+
     var awaitingFrame = false
         private set
 
@@ -108,12 +138,6 @@ internal class DirectSelectionCheck(
     private val index: Int,
     private var mayRecheck: Boolean = true
 ) {
-    fun applyToConfirmed(held: ReadingPage): Boolean {
-        if (held !== page || held.awaitingFrame) return false
-        held.selection.select(index)
-        return true
-    }
-
     fun inspect(
         current: PageSignature?, showSelection: () -> Unit, recheck: () -> Unit,
         changed: () -> Unit, unavailable: () -> Unit

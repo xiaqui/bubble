@@ -65,12 +65,14 @@ internal class RecognitionRecovery {
     fun ready(follow: PageFollow, candidate: PageSignature, current: PageSignature): Boolean =
         candidate.matches(current) && needsRecognition(follow, current)
 
-    fun failed(page: PageSignature?): Boolean {
+    fun failed(page: PageSignature?, held: ReadingPage? = null): Boolean {
         invalidate()
         if (page != null) {
             failures = if (failed?.compare(page) == PageMatch.SAME) failures + 1 else 1
             failed = page
         }
+        held?.awaitFrame()
+        if (exhausted) held?.cancelSelection()
         return exhausted
     }
 
