@@ -1,6 +1,8 @@
 package com.xiaqui.bubble
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PanelEvaluationTest {
@@ -89,17 +91,8 @@ class PanelEvaluationTest {
 
     // Separate panel geometry from assignment. An ambiguous page uses the current product order.
     private fun assign(page: Page, panels: List<Box>): List<Bubble>? {
-        val ordered = strictOrder(panels) ?: return null
-        if (ordered.isEmpty()) return null
-        val groups = ordered.associateWith { mutableListOf<Bubble>() }
-        for (bubble in page.bubbles.reversed()) {
-            val box = bubble.bounds
-            val hits = ordered.filter { overlap(it, box) > 0 }
-            val panel = hits.singleOrNull() ?: return null
-            if (overlap(panel, box) != area(box)) return null
-            groups.getValue(panel).add(bubble)
-        }
-        return ordered.flatMap { readingOrder(groups.getValue(it)) }
+        // Oracle uses the same assignment as the trial, with independently labeled boxes.
+        return assignPanelBubbles(page.bubbles.reversed(), panels).bubbles
     }
 
     private fun strictOrder(panels: List<Box>, overlapPercent: Int = 0): List<Box>? {
@@ -153,10 +146,13 @@ class PanelEvaluationTest {
     // Development-only XY-cut. Compare fixed white with estimated background and
     // a small allowance for ink crossing the gutter. No pixels leave this test.
     private fun detect(page: Page, adaptive: Boolean): List<Box> {
-        val background = if (adaptive) listOf(
+        if (!adaptive) return detectFixedPanels(WIDTH, HEIGHT) { y, row ->
+            for (x in row.indices) row[x] = page.pixel(x, y)
+        }
+        val background = listOf(
             page.pixel(0, 0), page.pixel(WIDTH - 1, 0),
             page.pixel(0, HEIGHT - 1), page.pixel(WIDTH - 1, HEIGHT - 1)
-        ).map(::luma).sorted()[2] else 255
+        ).map(::luma).sorted()[2]
         val ink = BooleanArray(WIDTH * HEIGHT) {
             luma(page.pixel(it % WIDTH, it / WIDTH)) < background - 18
         }
@@ -181,7 +177,7 @@ class PanelEvaluationTest {
                 val profile = if (horizontal) rows else columns
                 val axisStart = if (horizontal) top else left
                 val axisEnd = if (horizontal) bottom else right
-                val tolerance = if (adaptive) (if (horizontal) right - left else bottom - top) / 100 else 0
+                val tolerance = (if (horizontal) right - left else bottom - top) / 100
                 var index = axisStart + 40
                 while (index < axisEnd - 40) {
                     val first = index
@@ -211,7 +207,7 @@ class PanelEvaluationTest {
         val rightBottom = Box(550, 820, 1040, 1000)
         val left = Box(40, 0, 545, 1000)
         val input = listOf(left, rightBottom, rightTop)
-        assertEquals(listOf(rightTop, rightBottom, left), strictOrder(input))
+        assertEquals(listOf(rightTop, rightBottom, left), strictPanelOrder(input))
         // Allowing 25% overlap admits the row cut at y=820 through the tall left panel.
         assertEquals(listOf(rightTop, left, rightBottom), strictOrder(input, overlapPercent = 25))
     }
@@ -223,11 +219,71 @@ class PanelEvaluationTest {
         assertEquals(null, assign(crossing, crossing.panels))
     }
 
+    @Test fun trialOffNeverReadsPixelsAndOnlyThePersistedOptInEnablesIt() {
+        for (value in listOf(null, "off", "true", "invalid")) {
+            assertFalse(experimentalPanelOrderEnabled(value))
+            assertEquals(null, tryExperimentalPanelOrder(experimentalPanelOrderEnabled(value),
+                gridBubbles, WIDTH, HEIGHT) { _, _ -> error("OFF must not read pixels") })
+        }
+        assertTrue(experimentalPanelOrderEnabled("on"))
+    }
+
+    private fun trial(page: Page, bubbles: List<Bubble> = page.bubbles.reversed()): ExperimentalPanelResult =
+        checkNotNull(tryExperimentalPanelOrder(true, bubbles, WIDTH, HEIGHT) { y, row ->
+            for (x in row.indices) row[x] = page.pixel(x, y)
+        })
+
+    @Test fun trialReturnsDiagnosticsWithZeroOrOneBubbleAndReasonsForFallback() {
+        val page = tallLeft(5)
+        for (count in 0..1) {
+            val result = trial(page, page.bubbles.take(count))
+            assertEquals(page.panels, result.panels)
+            assertEquals(page.bubbles.take(count), result.bubbles)
+        }
+        val fixtures = evaluationPages().associateBy { it.name }
+        assertEquals(PanelOrderFallback.NO_SPLIT, trial(fixtures.getValue("borderless")).fallback)
+        assertEquals(PanelOrderFallback.AMBIGUOUS_ASSIGNMENT,
+            trial(fixtures.getValue("crossing")).fallback)
+        assertEquals(PanelOrderFallback.DETECTION_FAILED,
+            tryExperimentalPanelOrder(true, page.bubbles, WIDTH, HEIGHT) { _, _ ->
+                error("unavailable bitmap")
+            }?.fallback)
+    }
+
+    @Test fun trialOrderTravelsThroughExistingReadingSelectionAndStopsAtTheLastBubble() {
+        val page = tallLeft(5)
+        val result = trial(page)
+        val frame = PageSignature.sample(WIDTH, HEIGHT, pixel = page.pixel)
+        val selection = BubbleSelection(checkNotNull(result.bubbles))
+        val reading = ReadingPage(frame, selection)
+        val visited = mutableListOf(selection.current)
+        while (selection.next()) visited.add(selection.current)
+        assertEquals(page.bubbles, visited)
+        assertFalse(selection.hasNext)
+        assertFalse(selection.next())
+
+        reading.awaitFrame()
+        DirectSelectionCheck(reading, 1).inspect(frame,
+            showSelection = { assertEquals(page.bubbles[1], selection.current) },
+            recheck = { error("same page should not request another frame") },
+            changed = { error("same page should not trigger recognition") },
+            unavailable = { error("page is available") })
+        assertFalse(reading.awaitingFrame)
+    }
+
     @Test fun comparesFixedFixturesWithoutDroppingOrDuplicatingBubbles() {
         val pages = evaluationPages()
+        val pixels = IntArray(WIDTH * HEIGHT)
         val lanes = listOf("current", "oracle", "fixed", "adaptive")
         for (lane in lanes) {
             var exact = 0
+            var independentExact = 0
+            var independentCount = 0
+            var independentAdjacent = 0
+            var independentTransitions = 0
+            var compatibilityExact = 0
+            var zeroOneExact = 0
+            var spreadOrder = emptyList<Int>()
             var adjacent = 0
             var transitions = 0
             var matched = 0
@@ -237,24 +293,44 @@ class PanelEvaluationTest {
             var wrongLast = 0
             val times = mutableListOf<Long>()
             val failures = mutableListOf<String>()
-            for (page in pages) {
-                val start = System.nanoTime()
-                val panels = when (lane) {
+            for (fixture in pages) {
+                for (offset in pixels.indices) pixels[offset] = fixture.pixel(offset % WIDTH, offset / WIDTH)
+                val page = fixture.copy(pixel = { x, y -> pixels[y * WIDTH + x] })
+                fun detectPanels() = when (lane) {
                     "oracle" -> page.panels
                     "fixed" -> detect(page, adaptive = false)
                     "adaptive" -> detect(page, adaptive = true)
                     else -> emptyList()
                 }
-                val ordered = if (lane == "current") current(page) else assign(page, panels)
+                fun measure(): Pair<List<Box>, List<Bubble>?> {
+                    val start = System.nanoTime()
+                    val panels = detectPanels()
+                    val ordered = if (lane == "current") current(page) else assign(page, panels)
+                    times.add(System.nanoTime() - start)
+                    return panels to ordered
+                }
+                val (panels, ordered) = measure()
+                repeat(2) { measure() }
                 val actual = ordered ?: current(page).also { fallback++ }
-                times.add(System.nanoTime() - start)
                 assertEquals(page.name, page.bubbles.toSet(), actual.toSet())
                 assertEquals(page.name, page.bubbles.size, actual.size)
                 if (actual == page.bubbles) exact++ else failures.add(page.name)
                 if (actual.lastOrNull() != page.bubbles.lastOrNull()) wrongLast++
                 val truth = page.bubbles.zipWithNext()
+                val correctTransitions = actual.zipWithNext().count { it in truth }
                 transitions += truth.size
-                adjacent += actual.zipWithNext().count { it in truth }
+                adjacent += correctTransitions
+                when (page.name) {
+                    "spread" -> spreadOrder = actual.map(page.bubbles::indexOf)
+                    "borderless", "crossing" -> if (actual == page.bubbles) compatibilityExact++
+                    "zero", "one" -> if (actual == page.bubbles) zeroOneExact++
+                    else -> {
+                        independentCount++
+                        independentTransitions += truth.size
+                        independentAdjacent += correctTransitions
+                        if (actual == page.bubbles) independentExact++
+                    }
+                }
                 val matchedHere = matchedPanels(panels, page.panels)
                 if (lane == "fixed" || lane == "adaptive") {
                     if (matchedHere != panels.size || matchedHere != page.panels.size || ordered == null) {
@@ -267,9 +343,13 @@ class PanelEvaluationTest {
                 expected += page.panels.size
             }
             val sortedTimes = times.sorted()
-            println("$lane exact=$exact/${pages.size} adjacent=$adjacent/$transitions " +
+            println("$lane historicalExact=$exact/${pages.size} adjacent=$adjacent/$transitions " +
+                "independent=$independentExact/$independentCount " +
+                "independentAdjacent=$independentAdjacent/$independentTransitions " +
+                "compatibility=$compatibilityExact/2 zeroOne=$zeroOneExact/2 spreadUnscored=$spreadOrder " +
                 "panels=$matched/$predicted/$expected fallback=$fallback wrongLast=$wrongLast " +
-                "medianMs=${sortedTimes[pages.size / 2] / 1e6} p95Ms=${sortedTimes.last() / 1e6} " +
+                "medianMs=${sortedTimes[sortedTimes.size / 2] / 1e6} " +
+                "p95Ms=${sortedTimes[(sortedTimes.size * 95 + 99) / 100 - 1] / 1e6} " +
                 "failures=$failures")
         }
     }

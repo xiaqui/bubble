@@ -405,7 +405,7 @@ internal class BubbleWindows(private val context: Context, private val manager: 
             setBackgroundColor(Color.TRANSPARENT)
         }
 
-    fun outlines(area: Box, bubbles: List<Bubble>): TextView {
+    fun outlines(area: Box, bubbles: List<Bubble>, trial: ExperimentalPanelResult?): TextView {
         val drawing = object : View(context) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xff00897b.toInt()
@@ -419,7 +419,22 @@ internal class BubbleWindows(private val context: Context, private val manager: 
                 isFakeBoldText = true
             }
 
+            private val panelPaint = Paint(paint).apply { color = 0xffd34e00.toInt() }
+            private val panelLabel = Paint(label).apply { color = panelPaint.color }
+
             override fun onDraw(canvas: Canvas) {
+                if (trial != null) {
+                    val uncertain = trial.fallback == PanelOrderFallback.AMBIGUOUS_ORDER ||
+                        trial.fallback == PanelOrderFallback.NO_SPLIT
+                    for ((index, box) in trial.panels.withIndex()) {
+                        val x = (box.left - area.left).toFloat()
+                        val y = (box.top - area.top).toFloat()
+                        canvas.drawRect(x, y, (box.right - area.left).toFloat(),
+                            (box.bottom - area.top).toFloat(), panelPaint)
+                        canvas.drawText(if (uncertain) "P?" else "P${index + 1}",
+                            x + context.dp(4), y + context.dp(20), panelLabel)
+                    }
+                }
                 for ((index, bubble) in bubbles.withIndex()) {
                     val box = bubble.bounds
                     canvas.drawRect((box.left - area.left).toFloat(), (box.top - area.top).toFloat(),
