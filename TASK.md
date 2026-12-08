@@ -364,7 +364,7 @@ PR #10のhead 786eedb427a74eaa1cb3b0b20cf07bbd053b3534から同一branchで継�
 段階commit/push・WORK_PROGRESS保存、正式鍵なしCI（test/lint/debug・未署名release、使い捨て鍵）、独立レビューと修正、最終head検証を実施。**論君は同じDraft PR #12を倫の再品質審査へ返して停止。正式鍵使用・main配送指示更新・Release公開・mergeは禁止。** 旧headの品質承認を流用しない。倫の再審査合格後に修正版を既存通常配送し、AppDate実機検収と社長のまじおk後にmergeのみ。公開済みAPKの上書き・削除、merge後の再build・再署名・再配送なし。
 
 
-### 第19節・Pro調査後の再差戻し（唯一の現行再開対象、2026-12-08）
+### 第19節・Pro調査後の再差戻し（0.4.4実装済み・品質審査差戻しは末尾、2026-12-08）
 
 社長「たすk」。0.4.3/code18のBIG再検収で原寸復帰→任意選択の再検出・先頭割込みが残り、拡大文字の大欠損も報告された。[検収記録](https://github.com/xiaqui/bubble/pull/12#issuecomment-7502061281)。同じDraft PR #12 / work/bubble-042-recognition-status / head 3cad1dcc640e99d0a03f16b368bff41fe8072c59 から継続する。0.4.3は正式配送済み、merge未承認。修正版0.4.4/code19を候補とし、既公開版/tagとの衝突を確認して確定。既公開APKは変更しない。前節は履歴、今回の実装対象は下記A・Bのみ。別個に段階保存・回帰試験し、共通原因と決めつけない。自動復旧中のメッセージ廃止等、既存の修正は維持し回帰確認する。
 
@@ -398,3 +398,20 @@ Bの合格条件：人工fixtureで大閉穴、小穴、39セル相当の不採�
 A・Bを独立した変更/試験単位として同一PRに段階commit/push、docs/WORK_PROGRESS.mdに途中保存する。既存機構の簡素な整理を優先し、別目的の第11節スワイプ、第12節モデル/コマ割り、第16節常駐、第18節負荷の全面再設計、配送基盤を混ぜない。Android API23対応、通常/指定モード、1.2秒明滅・確定0件/自動復旧無案内・上限案内、操作列、固定/模擬/診断、設定記憶、全自動の末尾送り（許可・窓同一性・厳格照合・単発）、Z3TCの手動送りを回帰確認する。BIG全自動の任意選択と欠損2例を主検収、Z3TC指定モードの任意選択/描画を回帰検収。端末未確認事項、原因確定と仮説を分けて報告。
 
 正式鍵なしの既存CI（test/lint/debug/未署名release・使い捨て鍵）、独立レビュー・指摘修正・最終headの再検証まで実行。**論君は同じDraft PR #12で倫の再品質審査へ返して停止。正式鍵使用・main配送指示更新・Release公開・mergeは禁止。** 旧head承認は流用せず、倫の再審査合格後に通常配送、AppDate実機検収と社長のまじおk後にmergeのみ。既公開APK上書き/削除、merge後の再build/再署名/再配送なし。
+
+
+### 第19節・0.4.4倫の再品質審査差戻し（唯一の現行再開対象、2026-12-08）
+
+PR #12 / work/bubble-042-recognition-status / head d236e3174fd49d5495ac507fb564a409b0abbc7b を継続。0.4.4/code19のまま（未配送、main配送指示は0.4.3 headのまま。着手時に公開状況を確認）。CI #84 run 47973494215、job 147165103048の原ログで正しいmerge ref、test/lint/debug/未署名release、使い捨て鍵照合成功を確認。98件と独立レビューはPR・WORK_PROGRESSの報告、独立レビュー原文未取得、GitHub review threadなし。Bの表示マスク修正は設計適合を確認。人工fixtureの試験はCI成功、実画像とAndroid実描画の再検証は未実施。Bは今回やり直さない。Aは以下P1のため品質審査差戻し、正式配送禁止。
+
+**P1：復旧経路をまたぐと任意選択の意図が失われる。** [ProjectionService.kt](https://github.com/xiaqui/bubble/blob/d236e3174fd49d5495ac507fb564a409b0abbc7b/app/src/main/java/com/xiaqui/bubble/ProjectionService.kt) のselectBubble（909–956行）はDirectSelectionCheckを局所変数として保持し、changedでcapture(selectionCheck=check)へ渡すが、unavailable（946–951行）はretryReading()だけ。captureの最初の取得不能（482–484行）、requestShotの取得不能/UNSTABLE（509–520行）、analyzeの失敗・採用拒否（714–720、751–755行）も同じくcheckを渡さない。retryReading（567–574行）→showLauncher→通常checkPage（1127–1137行）ではresumeHeldPage()/capture(automatic=true)を引数なしで呼ぶため、保持したReadingのawaitingFrameは回復できても、ユーザーが押したindexと選択目的は消える。次の具体的反例が成立する。
+
+1. 確定ページAで原寸に戻し、index2を一度タップ。直接照合2回とも取得不能。その後Aが厳格一致で復帰。旧Readingを復元するが、resumeHeldPageに選択意図がなく原寸のまま。追加タップが必要になる。
+2. Aでindex2をタップ→連続厳格不一致でcapture(selectionCheck=check)→安定確認/推論後照合のどこかで一時取得不能または不安定→retryReading→Aへ復帰。ここでも同じ意図を失う。
+3. 2の復旧後、通常比較でも異なる画素版Bが安定する場合、通常監視captureには選択目的がないためPageFollow.complete(selectingOriginal=false)がNEW_PAGEとなり、全自動のshowResultがindex0を開き得る。別ページだと独立に確認できた場合の通常追従とは分ける。単なる選択起点の照合失敗を先頭拡大の理由にしない。
+
+**要求**：任意選択を起点とする有限の確認・復旧の範囲で、同一Reading/操作に結び付けた保留indexと確認目的を、retryReading→showLauncher→通常監視での再確認も含めて保持する。新たな選択は旧選択に優先し、原寸維持/任意選択/新ページ追従を区別。Aの厳格一致時に一度だけ指定indexを開き、Aへの復帰が推論前に確認できるなら追加推論0。別画素版採用では旧indexを失効、選択起点である限り原寸を維持。真の別ページの通常追従・明示送りは維持する。×解除、休止、対象離脱、共有終了、確認期限/試行上限の確定、別操作で古い意図を破棄。タイムアウト/取得不能が無期限に続いた後の古い選択復活は禁止。既存世代/Reading・復旧状態を使い、最小限の状態で実現。待ち延長、閾値緩和、無限再試行、別台帳・全面遮断は不可。
+
+**回帰試験**：上記3反例を実際の本番復旧分岐（またはサービスが直接利用する一貫した状態遷移）まで通す。既存PageFollowTestのunconfirmed後に改めてDirectSelectionCheckを作る試験や、同じcheckを手動でcompleteまで保持する試験のみではこの喪失を検出できない。最初のタップ1回から復旧・最終表示まで同一操作を通し、指定index・推論回数・先頭割込みの有無を検証する。null→null→A、B→B→取得不能→A、安定確認UNSTABLE→A、推論後の採用拒否→A、別画素版・次のタップ・×解除・上限後の遅延結果、通常新ページ・最終送りも確認する。実機発火原因自体は未確定。Bの既存変更・明滅/0件/復旧無案内・送りの安全条件は維持し、関係ない修正を追加しない。
+
+段階保存、CI、独立レビュー・修正・最終head確認後、同じDraft PR #12で倫へ返して停止。正式鍵使用・main配送指示更新・Release公開・mergeは禁止。
