@@ -442,7 +442,7 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun capture(automatic: Boolean = false) {
+    private fun capture(automatic: Boolean = false, selectionCheck: DirectSelectionCheck? = null) {
         if (busy || !checkSession()) return
         val normalMode = !fixed && !diagnostics
         if (automatic && normalMode && !zoomMode.active) return
@@ -460,9 +460,8 @@ class ProjectionService : Service() {
         busy = true
         checking = false
         val generation = ++windowGeneration
-        if (automatic && readerContinuity != null) recovery.candidatesDiscarded(reading != null)
+        if (automatic && readerContinuity != null) reading?.page?.awaitFrame() else recycleReading()
         indicateRecognition { waiting() }
-        recycleReading()
         modeContentAvoid = null
         bubbleVisible = false
         window {
@@ -475,45 +474,78 @@ class ProjectionService : Service() {
             val target = checkNotNull(foreground)
             val stamp = foregroundTime
             confirmedReader = confirmBookWindow(target)
-            if (automatic) {
-                requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
-                    if (candidate == null || candidate.isBlack) {
-                        if (readerContinuity != null) retryReading() else showLauncher()
-                    } else if (!needsRecognition(candidate)) {
+            if (!automatic && readerContinuity == null) {
+                requestShot(source, started, target, stamp, null, generation, modeToken)
+                return@postDelayed
+            }
+            requestPageFrame(source, target, stamp, generation, modeToken) { candidate, _ ->
+                if (candidate == null || candidate.isBlack) {
+                    if (readerContinuity != null) retryReading() else showLauncher()
+                    return@requestPageFrame
+                }
+                val preparation = if (readerContinuity != null) {
+                    pageFollow.prepare(reading?.page, candidate, null, recovery)
+                } else if (pageFollow.changed(candidate)) PageFollow.Preparation.READY else PageFollow.Preparation.IDLE
+                when (preparation) {
+                    PageFollow.Preparation.RESTORED -> resumeHeldPage(selectionCheck)
+                    PageFollow.Preparation.READY -> main.postDelayed({
+                        requestShot(source, started, target, stamp, candidate, generation, modeToken, selectionCheck)
+                    }, PAGE_SETTLE_MS)
+                    else -> {
                         settleIdleRecognition(candidate)
                         showLauncher(waitingMessage)
-                    } else {
-                        main.postDelayed({
-                            requestShot(source, started, target, stamp, candidate, generation, modeToken)
-                        }, PAGE_SETTLE_MS)
                     }
                 }
-            } else requestShot(source, started, target, stamp, null, generation, modeToken)
+            }
         }, 120)
     }
 
     private fun requestShot(
         source: CaptureFrames, started: Long, target: Foreground, stamp: Long,
-        candidate: PageSignature?, generation: Int, modeToken: Int?
+        candidate: PageSignature?, generation: Int, modeToken: Int?,
+        selectionCheck: DirectSelectionCheck? = null
     ) {
         requestPageFrame(source, target, stamp, generation, modeToken, captureStarted = started) { signature, shot ->
             if (shot == null || signature == null) {
                 if (readerContinuity != null) retryReading()
                 else if (candidate == null) failure(R.string.capture_failed) else showLauncher()
-            } else if (candidate != null &&
-                !(if (readerContinuity == null) pageFollow.ready(candidate, signature)
-                    else recovery.ready(pageFollow, candidate, signature))) {
-                shot.bitmap.recycle()
-                if (!needsRecognition(signature)) settleIdleRecognition(signature)
-                showLauncher(waitingMessage)
-            } else {
-                if (modeToken != null && readerContinuity == null) pageFollow.submitted(signature)
-                worker.post {
-                    analyze(shot, source, started, target, stamp,
-                        generation, modeToken, automatic = candidate != null)
+                return@requestPageFrame
+            }
+            if (readerContinuity != null) {
+                val preparation = pageFollow.prepare(reading?.page, signature, candidate, recovery)
+                if (preparation != PageFollow.Preparation.READY) {
+                    shot.bitmap.recycle()
+                    when (preparation) {
+                        PageFollow.Preparation.RESTORED -> resumeHeldPage(selectionCheck)
+                        PageFollow.Preparation.UNSTABLE -> retryReading(candidate)
+                        else -> {
+                            settleIdleRecognition(signature)
+                            showLauncher(waitingMessage)
+                        }
+                    }
+                    return@requestPageFrame
                 }
+            } else if (candidate != null && !pageFollow.ready(candidate, signature)) {
+                shot.bitmap.recycle()
+                showLauncher(waitingMessage)
+                return@requestPageFrame
+            }
+            if (modeToken != null && readerContinuity == null) pageFollow.submitted(signature)
+            worker.post {
+                analyze(shot, source, started, target, stamp, generation, modeToken,
+                    automatic = candidate != null, selectionCheck = selectionCheck)
             }
         }
+    }
+
+    private fun resumeHeldPage(selectionCheck: DirectSelectionCheck? = null) {
+        val held = checkNotNull(reading)
+        recovery.reset()
+        if (selectionCheck?.applyToConfirmed(held.page) == true) {
+            waitingMessage = null
+            busy = false
+            showBubble()
+        } else showLauncher()
     }
 
     private fun needsRecognition(current: PageSignature, covered: List<Box> = emptyList()): Boolean =
@@ -533,7 +565,8 @@ class ProjectionService : Service() {
     }
 
     private fun retryReading(failed: PageSignature? = null, missingFrame: Boolean = failed == null) {
-        recycleReading()
+        val held = reading
+        held?.page?.awaitFrame()
         val exhausted = recovery.failed(failed)
         indicateRecognition { failed(exhausted) }
         val pollDelayMs = if (missingFrame) recovery.frameUnavailable(PAGE_POLL_MS) else PAGE_POLL_MS
@@ -648,7 +681,7 @@ class ProjectionService : Service() {
 
     private fun analyze(
         shot: Shot, source: CaptureFrames, started: Long, target: Foreground, requestStamp: Long,
-        generation: Int, modeToken: Int?, automatic: Boolean
+        generation: Int, modeToken: Int?, automatic: Boolean, selectionCheck: DirectSelectionCheck?
     ) {
         if (!accepts(generation, modeToken) || !canReadFrame(target, requestStamp, generation, modeToken)) {
             shot.bitmap.recycle()
@@ -704,19 +737,31 @@ class ProjectionService : Service() {
                 retryLayout = modeToken != null, discard = shot.bitmap::recycle) { current, _ ->
                 if (!atTarget()) {
                     shot.bitmap.recycle()
-                } else if (!shot.signature.matches(current)) {
+                    return@requestPageFrame
+                }
+                val adoption = if (readerContinuity != null) {
+                    pageFollow.complete(reading?.page, shot.signature, current, selectingOriginal = selectionCheck != null)
+                } else null
+                if (adoption == PageFollow.Adoption.RESTORED) {
+                    shot.bitmap.recycle()
+                    resumeHeldPage(selectionCheck)
+                    return@requestPageFrame
+                }
+                val accepted = adoption?.let { it != PageFollow.Adoption.REJECTED } ?: shot.signature.matches(current)
+                if (!accepted) {
                     shot.bitmap.recycle()
                     if (readerContinuity != null) {
                         retryReading(shot.signature, missingFrame = current == null || current.isBlack)
                     } else showLauncher()
                 } else {
+                    val keepOriginal = adoption == PageFollow.Adoption.KEEP_ORIGINAL
                     if (readerContinuity != null) {
-                        pageFollow.submitted(shot.signature)
                         recovery.reset()
                         waitingMessage = null
                         indicateRecognition { verifiedResult(empty = sorted.isEmpty()) }
                     }
                     if (sorted.isEmpty()) {
+                        recycleReading()
                         shot.bitmap.recycle()
                         showLauncher(if (readerContinuity == null) R.string.no_bubbles else null)
                         return@requestPageFrame
@@ -728,7 +773,7 @@ class ProjectionService : Service() {
                         }
                     }
                     showResult(shot, sorted, result, started, orderMs,
-                        SystemClock.elapsedRealtime() - verifyStarted, modeToken)
+                        SystemClock.elapsedRealtime() - verifyStarted, modeToken, keepOriginal)
                 }
             }
         }
@@ -736,7 +781,7 @@ class ProjectionService : Service() {
 
     private fun showResult(
         shot: Shot, sorted: List<Bubble>, result: Detection, started: Long, orderMs: Long,
-        verifyMs: Long, modeToken: Int?
+        verifyMs: Long, modeToken: Int?, keepOriginal: Boolean
     ) {
         if (diagnostics) {
             shot.bitmap.recycle()
@@ -759,9 +804,9 @@ class ProjectionService : Service() {
                 return
             }
             recycleReading()
-            reading = Reading(shot, BubbleSelection(sorted))
+            reading = Reading(shot, ReadingPage(shot.signature, BubbleSelection(sorted)))
             checkAfter = SystemClock.elapsedRealtime() + 600
-            if (zoomMode.mode.expandsOnRecognition) {
+            if (zoomMode.mode.expandsOnRecognition && !keepOriginal) {
                 showBubble()
             } else {
                 busy = false
@@ -778,12 +823,14 @@ class ProjectionService : Service() {
             showLauncher()
             return
         }
-        if (!atTarget()) return
+        if (!atTarget() || selected.page.awaitingFrame) return
         if (normalMode && windows.modeLauncherBounds() == null) {
             window {
                 addModeLauncher()
+                val generation = windowGeneration
+                val modeToken = zoomMode.token
                 windows.afterModeLauncherLayout {
-                    if (reading === selected && zoomMode.active && !busy) showBubble()
+                    if (accepts(generation, modeToken) && reading === selected && !busy) showBubble()
                 }
             }
             busy = false
@@ -847,13 +894,16 @@ class ProjectionService : Service() {
         val onReady: ((Boolean) -> Unit)? = if (readerContinuity == null) null else { available ->
             if (accepts(generation, modeToken) && reading === selected) {
                 indicateRecognition {
-                    if (available) selectorsLaidOut() else failed(exhausted = true)
+                    if (!available) failed(exhausted = true)
+                    else if (!selected.page.awaitingFrame) selectorsLaidOut()
                 }
                 if (!available) window { addModeLauncher(R.string.reading_input_unavailable) }
             }
         }
-        indicateRecognition { waiting() }
-        windows.selectors(area, selected.selection.bubbles, modeBounds, onReady) { selectBubble(selected, it) }
+        if (!recovery.exhausted) indicateRecognition { waiting() }
+        windows.selectors(area, selected.selection.bubbles, modeBounds, onReady) {
+            if (accepts(generation, modeToken)) selectBubble(selected, it)
+        }
     }
 
     /** Reuse the held bitmap only after a strict capture proves the unoccluded page is unchanged. */
@@ -870,22 +920,29 @@ class ProjectionService : Service() {
         indicateRecognition { waiting() }
         modeContentAvoid = null
         window { windows.clear(keepModeLauncher = true) }
-        val check = DirectSelectionCheck(selected.shot.signature, selected.selection, index,
-            mayRecheck = readerContinuity != null)
+        val check = DirectSelectionCheck(selected.page, index, mayRecheck = readerContinuity != null)
         fun verifySelection() {
             if (!accepts(generation, modeToken) || reading !== selected || !atTarget()) return
             requestPageFrame(source, target, stamp, generation, modeToken) { signature, _ ->
                 if (reading !== selected || !atTarget()) return@requestPageFrame
                 check.inspect(signature, showSelection = {
+                    if (readerContinuity != null) {
+                        recovery.reset()
+                        waitingMessage = null
+                    }
                     busy = false
                     showBubble()
                 }, recheck = {
                     main.postDelayed({ verifySelection() }, PAGE_SETTLE_MS)
                 }, changed = {
-                    val queued = pageFollow.noteKnownChange()
                     busy = false
-                    recycleReading()
-                    if (queued) capture(automatic = true) else showModeWaiting()
+                    if (readerContinuity != null) {
+                        capture(automatic = true, selectionCheck = check)
+                    } else {
+                        val queued = pageFollow.noteKnownChange()
+                        recycleReading()
+                        if (queued) capture(automatic = true) else showModeWaiting()
+                    }
                 }, unavailable = {
                     if (readerContinuity != null) retryReading() else {
                         busy = false
@@ -916,8 +973,9 @@ class ProjectionService : Service() {
             window {
                 addModeLauncher()
                 val generation = windowGeneration
+                val modeToken = zoomMode.token
                 windows.afterModeLauncherLayout {
-                    if (accepts(generation, zoomMode.token) && !busy) showModeWaiting(message)
+                    if (accepts(generation, modeToken) && !busy) showModeWaiting(message)
                 }
             }
             return
@@ -977,7 +1035,7 @@ class ProjectionService : Service() {
         runCatching { BookLivePageTurnService.readerWindow(target.pkg, target.activity) }.getOrNull()
 
     private fun turnPage(selected: Reading) {
-        if (!zoomMode.mode.allowsPageTurn || !atTarget()) return
+        if (selected.page.awaitingFrame || !zoomMode.mode.allowsPageTurn || !atTarget()) return
         val target = checkNotNull(foreground)
         val demoToken = if (demo && Build.VERSION.SDK_INT != 23) DemoActivity.currentPageToken() else null
         val reader = confirmedReader?.takeIf { bookTurn && bookWindow(target) === it }
@@ -1015,14 +1073,14 @@ class ProjectionService : Service() {
                         sent = runCatching { BookLivePageTurnService.send(reader, area, point) }.getOrDefault(false)
                     }
                 }
-                // No old selection can survive an actual gesture or an unverified frame.
-                if (readerContinuity != null && (sent || !samePage)) {
-                    recycleReading()
-                    if (!samePage && !sent) {
+                if (readerContinuity != null) {
+                    if (sent) {
+                        recycleReading()
+                        recovery.invalidate()
+                    } else if (!samePage) {
                         retryReading()
                         return@requestPageFrame
                     }
-                    recovery.invalidate()
                 }
                 showLauncher()
             }
@@ -1055,7 +1113,8 @@ class ProjectionService : Service() {
                 if (!fixedPage.matches(signature, ignored)) showLauncher()
             } else if (signature == null || signature.isBlackOutside(ignored)) {
                 if (readerContinuity != null) {
-                    if (reading != null || !pageFollow.active && !recovery.required) {
+                    if (reading?.page?.awaitingFrame == false ||
+                        reading == null && !pageFollow.active && !recovery.required) {
                         retryReading()
                     } else {
                         if (!recovery.exhausted) indicateRecognition { waiting() }
@@ -1064,6 +1123,15 @@ class ProjectionService : Service() {
                 } else if (reading != null) {
                     recycleReading()
                     showModeWaiting()
+                }
+            } else if (reading?.page?.awaitingFrame == true) {
+                val held = checkNotNull(reading)
+                if (ignored.isEmpty() && pageFollow.restore(held.page, signature)) {
+                    resumeHeldPage()
+                    return@requestPageFrame
+                }
+                if (recovery.mayTry(signature, ignored) || held.page.mightMatch(signature, ignored)) {
+                    capture(automatic = true)
                 }
             } else if (needsRecognition(signature, ignored)) {
                 capture(automatic = true)
@@ -1168,7 +1236,9 @@ class ProjectionService : Service() {
     private data class Shot(
         val bitmap: Bitmap, val signature: PageSignature, val captureMs: Long, val convertMs: Long
     )
-    private data class Reading(val shot: Shot, val selection: BubbleSelection)
+    private data class Reading(val shot: Shot, val page: ReadingPage) {
+        val selection: BubbleSelection get() = page.selection
+    }
 
     internal companion object {
         const val CONSENT = "consent"

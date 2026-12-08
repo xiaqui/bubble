@@ -78,16 +78,17 @@ internal class RecognitionRecovery {
         follow: PageFollow, current: PageSignature?, covered: List<Box> = emptyList()
     ): Boolean {
         if (current == null || current.isBlackOutside(covered)) return false
-        if (failed != null) {
-            when (failed?.compare(current, covered)) {
-                PageMatch.CHANGED -> Unit
-                PageMatch.SAME -> if (exhausted) return false
-                else -> return false
-            }
-        }
+        if (!mayTry(current, covered)) return false
         return if (required || !follow.active) follow.canCompare(current, covered)
         else follow.changed(current, covered)
     }
+
+    fun mayTry(current: PageSignature, covered: List<Box> = emptyList()): Boolean =
+        when (failed?.compare(current, covered)) {
+            PageMatch.SAME -> !exhausted
+            PageMatch.UNAVAILABLE -> false
+            else -> true
+        }
 
     private companion object { const val MAX_FAILURES = 3 }
 }

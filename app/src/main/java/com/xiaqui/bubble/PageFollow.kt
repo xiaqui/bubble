@@ -19,6 +19,34 @@ internal class PageFollow {
         knownChangePending = false
     }
 
+    /** Decide whether a clean frame restores the held page or warrants sampling a replacement. */
+    fun prepare(
+        held: ReadingPage?, current: PageSignature, candidate: PageSignature?, recovery: RecognitionRecovery
+    ): Preparation {
+        if (restore(held, current)) return Preparation.RESTORED
+        val proceed = if (held != null) recovery.mayTry(current) else recovery.needsRecognition(this, current)
+        if (!proceed) return Preparation.IDLE
+        return if (candidate == null || candidate.matchesForTurn(current)) Preparation.READY
+        else Preparation.UNSTABLE
+    }
+
+    fun restore(held: ReadingPage?, current: PageSignature?): Boolean = held?.confirm(current) == true
+
+    /** Verify the analyzed bitmap and recover the held page if it returned during inference. */
+    fun complete(
+        held: ReadingPage?, captured: PageSignature, observed: PageSignature?, selectingOriginal: Boolean = false
+    ): Adoption {
+        if (restore(held, observed)) return Adoption.RESTORED
+        if (!captured.matchesForTurn(observed)) return Adoption.REJECTED
+        val previous = submitted
+        val autoExpand = !selectingOriginal && (previous == null || previous.compare(captured) == PageMatch.CHANGED)
+        submitted(captured)
+        return if (autoExpand) Adoption.NEW_PAGE else Adoption.KEEP_ORIGINAL
+    }
+
+    enum class Preparation { RESTORED, UNSTABLE, READY, IDLE }
+    enum class Adoption { RESTORED, REJECTED, NEW_PAGE, KEEP_ORIGINAL }
+
     /** Carries a valid strict mismatch into the ordinary two-frame stability check. */
     fun noteKnownChange(): Boolean {
         if (submitted == null) return false
@@ -26,7 +54,7 @@ internal class PageFollow {
         return true
     }
 
-    fun samePage(current: PageSignature, covered: List<Box>): Boolean =
+    fun samePage(current: PageSignature, covered: List<Box> = emptyList()): Boolean =
         submitted?.matches(current, covered) == true
 
     fun canCompare(current: PageSignature, covered: List<Box>): Boolean =
@@ -46,28 +74,59 @@ internal class PageFollow {
     ): Boolean = changed(candidate, covered) && candidate.matches(current, covered) && changed(current)
 }
 
+/** The selection and its proof always refer to the same captured bitmap. */
+internal class ReadingPage(
+    private val signature: PageSignature,
+    val selection: BubbleSelection
+) {
+    var awaitingFrame = false
+        private set
+
+    fun awaitFrame() { awaitingFrame = true }
+
+    fun compare(frame: PageSignature?): PageMatch = signature.compare(frame, strict = true)
+
+    fun mightMatch(frame: PageSignature, covered: List<Box>): Boolean =
+        signature.compare(frame, covered, strict = true) == PageMatch.SAME
+
+    fun confirm(frame: PageSignature?): Boolean {
+        if (compare(frame) != PageMatch.SAME) return false
+        awaitingFrame = false
+        return true
+    }
+
+    fun select(frame: PageSignature?, index: Int): Boolean {
+        if (!confirm(frame)) return false
+        selection.select(index)
+        return true
+    }
+}
+
 /** One user tap may wait for one more clean frame after an overlay transition. */
 internal class DirectSelectionCheck(
-    private val held: PageSignature,
-    private val selection: BubbleSelection,
+    private val page: ReadingPage,
     private val index: Int,
     private var mayRecheck: Boolean = true
 ) {
+    fun applyToConfirmed(held: ReadingPage): Boolean {
+        if (held !== page || held.awaitingFrame) return false
+        held.selection.select(index)
+        return true
+    }
+
     fun inspect(
         current: PageSignature?, showSelection: () -> Unit, recheck: () -> Unit,
         changed: () -> Unit, unavailable: () -> Unit
     ) {
-        val match = held.compare(current, strict = true)
-        if (match == PageMatch.SAME) {
-            selection.select(index)
+        if (page.select(current, index)) {
             showSelection()
         } else if (mayRecheck) {
             mayRecheck = false
             recheck()
-        } else if (match == PageMatch.CHANGED) {
-            changed()
-        } else {
+        } else if (page.compare(current) == PageMatch.UNAVAILABLE) {
             unavailable()
+        } else {
+            changed()
         }
     }
 }
