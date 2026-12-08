@@ -38,10 +38,15 @@ class PanelComponentsTest {
         val left = Box(10, 260, 199, 936)
         val rightTop = Box(200, 260, 390, 530)
         val rightBottom = Box(200, 531, 390, 936)
-        for ((topOffset, bottomOffset, topGray, bottomGray) in listOf(
-            listOf(0, 0, 254, 224),
-            listOf(49, -40, 211, 243),
-            listOf(53, -36, 253, 220)
+        data class Margins(
+            val topOffset: Int, val bottomOffset: Int, val topGray: Int, val bottomGray: Int,
+            val stepFromGray: Boolean = false, val separator: Boolean = true
+        )
+        for ((topOffset, bottomOffset, topGray, bottomGray, stepFromGray, separator) in listOf(
+            Margins(0, 0, 254, 224),
+            Margins(49, -40, 211, 243),
+            Margins(53, -36, 253, 220, stepFromGray = true),
+            Margins(68, -42, 253, 218, stepFromGray = true, separator = false)
         )) {
             val top = 260 + topOffset
             val bottom = 936 + bottomOffset
@@ -55,8 +60,8 @@ class PanelComponentsTest {
                     fun gray(value: Int) = 0xff000000.toInt() or (value * 0x010101)
                     row[x] = when {
                         y < usable.top || y >= usable.bottom -> dark
-                        y == usable.top || y == usable.bottom - 1 -> dark
-                        topOffset == 53 && y < 111 -> gray(224)
+                        separator && (y == usable.top || y == usable.bottom - 1) -> dark
+                        stepFromGray && y < 111 -> gray(224)
                         y < top - 5 -> gray(topGray)
                         y < top -> gray(topGray - 32)
                         y in bottom until bottom + 7 -> gray(bottomGray - 35)

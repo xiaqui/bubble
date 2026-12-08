@@ -129,6 +129,7 @@ private fun shadowFreeRoi(roi: Box, page: InkRows, bubbles: List<Bubble>): Box? 
     // Edge-attached system separators may precede a much longer blank fringe.
     fun edgeTrim(row: (Int) -> Int): Int? {
         val edgeTone = page.toneByRow[row(0)]
+        if (edgeTone >= 160) return 0
         var end = 0
         while (end < roi.height && page.inkByRow[row(end)] * 100 >= roi.width * 99 &&
             page.variationByRow[row(end)] <= 18 &&
