@@ -78,20 +78,32 @@ internal fun tryExperimentalPanelOrder(
     }
 }
 
-private data class InkRows(val runs: List<PanelSpan>, val rowStarts: IntArray, val inkByRow: IntArray)
+private data class InkRows(
+    val runs: List<PanelSpan>,
+    val inkByRow: IntArray,
+    val toneByRow: IntArray,
+    val variationByRow: IntArray
+)
 
 private fun scanPanels(width: Int, roi: Box, overlay: Box?, readRow: (Int, IntArray) -> Unit): InkRows {
     val runs = ArrayList<PanelSpan>()
-    val starts = IntArray(roi.height + 1)
     val counts = IntArray(roi.height)
+    val tones = IntArray(roi.height)
+    val variations = IntArray(roi.height)
     val row = IntArray(width)
     for (y in roi.top until roi.bottom) {
         val offset = y - roi.top
-        starts[offset] = runs.size
         readRow(y, row)
         var start = -1
+        var minimum = 256
+        var maximum = -1
         for (x in roi.left until roi.right) {
-            if (luma(row[x]) < 237 && overlay?.contains(x, y) != true) {
+            val tone = if (overlay?.contains(x, y) == true) -1 else luma(row[x])
+            if (tone >= 0) {
+                minimum = minOf(minimum, tone)
+                maximum = maxOf(maximum, tone)
+            }
+            if (tone in 0 until 237) {
                 if (start < 0) start = x
             } else if (start >= 0) {
                 if (runs.size == MAX_RUNS) throw PanelBudgetExceeded()
@@ -105,40 +117,73 @@ private fun scanPanels(width: Int, roi: Box, overlay: Box?, readRow: (Int, IntAr
             runs.add(PanelSpan(y, start, roi.right))
             counts[offset] += roi.right - start
         }
+        if (minimum <= maximum) {
+            tones[offset] = (minimum + maximum) / 2
+            variations[offset] = maximum - minimum
+        } else variations[offset] = 255
     }
-    starts[roi.height] = runs.size
-    return InkRows(runs, starts, counts)
+    return InkRows(runs, counts, tones, variations)
 }
 
 private fun shadowFreeRoi(roi: Box, page: InkRows, bubbles: List<Bubble>): Box? {
-    fun trim(rows: IntProgression): Int? {
-        val edgeBand = minOf(64, roi.height / 16)
-        var darkBand = false
-        var lastDark = -1
-        var lightAfter = 0
-        for ((offset, row) in rows.take(edgeBand + 3).withIndex()) {
-            val ink = page.inkByRow[row]
-            if (ink * 100 >= roi.width * 99) {
-                darkBand = true
-                lastDark = offset
-                lightAfter = 0
-            } else if (ink * 100 <= roi.width && darkBand) {
-                lightAfter++
-                if (lightAfter == 3) {
-                    val excluded = lastDark + 1
-                    // A full-width band large enough to be a panel is ambiguous.
-                    return excluded.takeIf { it * 100 < roi.height * 3 }
-                }
-            } else if (ink * 100 > roi.width) {
-                break
-            }
-        }
-        return 0
+    // Edge-attached system separators may precede a much longer blank fringe.
+    fun edgeTrim(row: (Int) -> Int): Int? {
+        val edgeTone = page.toneByRow[row(0)]
+        var end = 0
+        while (end < roi.height && page.inkByRow[row(end)] * 100 >= roi.width * 99 &&
+            page.variationByRow[row(end)] <= 18 &&
+            page.toneByRow[row(end)] <= edgeTone + 12) end++
+        if (end == 0 || end + 3 > roi.height) return 0
+        if ((end until end + 3).any {
+                val index = row(it)
+                page.variationByRow[index] > 18 || page.toneByRow[index] < maxOf(160, edgeTone + 13)
+            }) return 0
+        return end.takeIf { it * 100 < roi.height * 3 }
     }
-    val topTrim = trim(0 until roi.height) ?: return null
-    val bottomTrim = trim(roi.height - 1 downTo 0) ?: return null
+
+    fun viewportTrim(row: (Int) -> Int): Int? {
+        val edge = edgeTrim(row) ?: return null
+        var fringeTone = page.toneByRow[row(edge)]
+        if (fringeTone < 160 || page.variationByRow[row(edge)] > 18) return edge
+        val minFringe = (roi.height / 64).coerceIn(6, 24)
+        var fringeStart = edge
+        var bandStart = edge + 1
+        while (bandStart < roi.height) {
+            val index = row(bandStart)
+            val tone = page.toneByRow[index]
+            if (page.variationByRow[index] > 18 || tone < fringeTone - 12) break
+            if (tone > fringeTone + 12) {
+                fringeStart = bandStart
+                fringeTone = tone
+            }
+            bandStart++
+        }
+        if (bandStart - fringeStart < minFringe || bandStart == roi.height) return edge
+
+        // A change in a quiet fringe alone cannot locate white page content.
+        fun shadow(index: Int): Boolean = page.variationByRow[index] <= 18 &&
+            page.toneByRow[index] < 237 && page.toneByRow[index] <= fringeTone - 13
+
+        if (!shadow(row(bandStart))) {
+            return if (page.inkByRow[row(edge)] * 100 >= roi.width * 99) null else edge
+        }
+        var bandEnd = bandStart + 1
+        while (bandEnd < roi.height && shadow(row(bandEnd))) bandEnd++
+        // An interior band large enough to be a full-width panel is ambiguous.
+        val bandHeight = bandEnd - bandStart
+        if (bandHeight * 100 >= roi.height * 3 || bandHeight > roi.width / 24) return null
+
+        // Confirm that the far side contains art, but keep any white panel rows
+        // immediately after the band inside the proposed viewport.
+        val confirmationEnd = minOf(roi.height, bandEnd + (roi.height / 8).coerceIn(12, 160))
+        val activity = (bandEnd until confirmationEnd).count { page.variationByRow[row(it)] >= 28 }
+        return if (activity >= 3) bandEnd else null
+    }
+
+    val topTrim = viewportTrim { it } ?: return null
+    val bottomTrim = viewportTrim { roi.height - 1 - it } ?: return null
     val crop = roi.copy(top = roi.top + topTrim, bottom = roi.bottom - bottomTrim)
-    if (crop.height < roi.height * 3 / 4 ||
+    if (crop.height < maxOf(48, roi.height / 3) ||
         bubbles.any { bubble -> bubble.bounds.intersect(crop) == null ||
             bubble.bounds.top < crop.top && crop.top > roi.top ||
             bubble.bounds.bottom > crop.bottom && crop.bottom < roi.bottom }) return null

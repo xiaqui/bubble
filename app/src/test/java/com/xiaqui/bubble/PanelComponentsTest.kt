@@ -32,6 +32,77 @@ class PanelComponentsTest {
         assertEquals(expected, result.bubbles)
     }
 
+    @Test fun cropsInteriorShadowsAcrossLongWhiteAndGrayFringes() {
+        val screenHeight = 1200
+        val usable = Box(0, 32, width, 1140)
+        val left = Box(10, 260, 199, 936)
+        val rightTop = Box(200, 260, 390, 530)
+        val rightBottom = Box(200, 531, 390, 936)
+        for ((topOffset, bottomOffset, topGray, bottomGray) in listOf(
+            listOf(0, 0, 254, 224),
+            listOf(49, -40, 211, 243),
+            listOf(53, -36, 253, 220)
+        )) {
+            val top = 260 + topOffset
+            val bottom = 936 + bottomOffset
+            val leftPanel = left.copy(top = top, bottom = bottom)
+            val upperPanel = rightTop.copy(top = top)
+            val lowerPanel = rightBottom.copy(bottom = bottom)
+            val bubbles = listOf(candidate(265, top + 54), candidate(90, 400))
+            val result = checkNotNull(tryExperimentalPanelOrder(true, bubbles.reversed(), width,
+                screenHeight, usable) { y, row ->
+                for (x in row.indices) {
+                    fun gray(value: Int) = 0xff000000.toInt() or (value * 0x010101)
+                    row[x] = when {
+                        y < usable.top || y >= usable.bottom -> dark
+                        y == usable.top || y == usable.bottom - 1 -> dark
+                        topOffset == 53 && y < 111 -> gray(224)
+                        y < top - 5 -> gray(topGray)
+                        y < top -> gray(topGray - 32)
+                        y in bottom until bottom + 7 -> gray(bottomGray - 35)
+                        y >= bottom + 7 -> gray(bottomGray)
+                        leftPanel.contains(x, y) || lowerPanel.contains(x, y) -> dark
+                        upperPanel.contains(x, y) && (y == upperPanel.top ||
+                            y == upperPanel.bottom - 1 || x == upperPanel.left ||
+                            x == upperPanel.right - 1) -> dark
+                        else -> -1
+                    }
+                }
+            })
+            assertEquals(Box(0, top, width, bottom), result.roi)
+            assertEquals(listOf(upperPanel, lowerPanel, leftPanel), result.panels)
+            assertEquals(bubbles, result.bubbles)
+        }
+    }
+
+    @Test fun distantBlankFringesAloneDoNotCutWhitePanelsOrEdgeContent() {
+        val first = Box(220, frame.top, 380, frame.bottom)
+        val second = Box(20, frame.top, 185, frame.bottom)
+        val bubbles = listOf(candidate(280, 90), candidate(85, 110))
+        val framed = analyze(bubbles) { x, y ->
+            first.contains(x, y) && (y == frame.top || y == frame.bottom - 1 ||
+                x == first.left || x == first.right - 1) || second.contains(x, y)
+        }
+        assertEquals(frame, framed.roi)
+        assertEquals(listOf(first, second), framed.panels)
+        val borderless = analyze(emptyList()) { x, y -> y in 150..340 && x in y / 2 until y / 2 + 70 }
+        assertEquals(frame, borderless.roi)
+        assertEquals(PanelOrderFallback.NO_SPLIT, borderless.fallback)
+    }
+
+    @Test fun ambiguousInteriorBandsAndExcludedCandidatesUseTheOldOrder() {
+        val thick = analyze(emptyList()) { x, y ->
+            y in 145..172 || y in 173..350 && x in 25..180
+        }
+        assertEquals(PanelOrderFallback.ROI_UNKNOWN, thick.fallback)
+        val noActivity = analyze(emptyList()) { _, y -> y == 155 }
+        assertEquals(PanelOrderFallback.ROI_UNKNOWN, noActivity.fallback)
+        val excludedCandidate = analyze(listOf(candidate(150, 141))) { x, y ->
+            y in 151..155 || y in 156..360 && (x in 22..180 || x in 220..375)
+        }
+        assertEquals(PanelOrderFallback.ROI_UNKNOWN, excludedCandidate.fallback)
+    }
+
     @Test fun anEdgeBandLargeEnoughToBeASilentPanelIsAmbiguous() {
         val result = analyze(emptyList()) { x, y ->
             y in 20 until 41 || y in 52 until 445 && (x in 30 until 190 || x in 210 until 370)
