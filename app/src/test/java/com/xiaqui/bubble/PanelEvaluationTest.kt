@@ -143,63 +143,8 @@ class PanelEvaluationTest {
         return predictions.indices.count { match(it, BooleanArray(truth.size)) }
     }
 
-    // Development-only XY-cut. Compare fixed white with estimated background and
-    // a small allowance for ink crossing the gutter. No pixels leave this test.
-    private fun detect(page: Page, adaptive: Boolean): List<Box> {
-        if (!adaptive) return detectFixedPanels(WIDTH, HEIGHT) { y, row ->
-            for (x in row.indices) row[x] = page.pixel(x, y)
-        }
-        val background = listOf(
-            page.pixel(0, 0), page.pixel(WIDTH - 1, 0),
-            page.pixel(0, HEIGHT - 1), page.pixel(WIDTH - 1, HEIGHT - 1)
-        ).map(::luma).sorted()[2]
-        val ink = BooleanArray(WIDTH * HEIGHT) {
-            luma(page.pixel(it % WIDTH, it / WIDTH)) < background - 18
-        }
-
-        fun split(box: Box, depth: Int): List<Box> {
-            val columns = IntArray(box.right - box.left)
-            val rows = IntArray(box.bottom - box.top)
-            for (y in box.top until box.bottom) for (x in box.left until box.right) {
-                if (ink[y * WIDTH + x]) {
-                    columns[x - box.left]++
-                    rows[y - box.top]++
-                }
-            }
-            val left = columns.indexOfFirst { it > 0 }
-            if (left < 0) return emptyList()
-            val right = columns.indexOfLast { it > 0 } + 1
-            val top = rows.indexOfFirst { it > 0 }
-            val bottom = rows.indexOfLast { it > 0 } + 1
-            val bounds = Box(box.left + left, box.top + top, box.left + right, box.top + bottom)
-            for (horizontal in listOf(true, false)) {
-                if (depth == 8) break
-                val profile = if (horizontal) rows else columns
-                val axisStart = if (horizontal) top else left
-                val axisEnd = if (horizontal) bottom else right
-                val tolerance = (if (horizontal) right - left else bottom - top) / 100
-                var index = axisStart + 40
-                while (index < axisEnd - 40) {
-                    val first = index
-                    while (index < axisEnd - 40 && profile[index] <= tolerance) index++
-                    if (index - first >= 3) {
-                        val cut = (first + index) / 2
-                        val parts = if (horizontal) {
-                            val y = box.top + cut
-                            listOf(bounds.copy(bottom = y), bounds.copy(top = y))
-                        } else {
-                            val x = box.left + cut
-                            listOf(bounds.copy(right = x), bounds.copy(left = x))
-                        }
-                        return parts.flatMap { split(it, depth + 1) }
-                    }
-                    if (index == first) index++
-                }
-            }
-            return listOf(bounds).filter { area(it) >= WIDTH * HEIGHT / 100 }
-        }
-
-        return split(Box(0, 0, WIDTH, HEIGHT), 0)
+    private fun detect(page: Page): List<Box> = detectFixedPanels(WIDTH, HEIGHT) { y, row ->
+        for (x in row.indices) row[x] = page.pixel(x, y)
     }
 
     @Test fun strictBoundingBoxesAvoidTheQuarterOverlapCounterexample() {
@@ -274,7 +219,7 @@ class PanelEvaluationTest {
     @Test fun comparesFixedFixturesWithoutDroppingOrDuplicatingBubbles() {
         val pages = evaluationPages()
         val pixels = IntArray(WIDTH * HEIGHT)
-        val lanes = listOf("current", "oracle", "fixed", "adaptive")
+        val lanes = listOf("current", "oracle", "fixed", "components")
         for (lane in lanes) {
             var exact = 0
             var independentExact = 0
@@ -290,6 +235,7 @@ class PanelEvaluationTest {
             var predicted = 0
             var expected = 0
             var fallback = 0
+            var acceptedWrong = 0
             var wrongLast = 0
             val times = mutableListOf<Long>()
             val failures = mutableListOf<String>()
@@ -298,20 +244,26 @@ class PanelEvaluationTest {
                 val page = fixture.copy(pixel = { x, y -> pixels[y * WIDTH + x] })
                 fun detectPanels() = when (lane) {
                     "oracle" -> page.panels
-                    "fixed" -> detect(page, adaptive = false)
-                    "adaptive" -> detect(page, adaptive = true)
+                    "fixed" -> detect(page)
                     else -> emptyList()
                 }
-                fun measure(): Pair<List<Box>, List<Bubble>?> {
+                fun measure(): Triple<List<Box>, Boolean, List<Bubble>> {
                     val start = System.nanoTime()
-                    val panels = detectPanels()
-                    val ordered = if (lane == "current") current(page) else assign(page, panels)
+                    val trial = if (lane == "components") trial(page) else null
+                    val panels = trial?.panels ?: detectPanels()
+                    val ordered = when (lane) {
+                        "current" -> current(page)
+                        "components" -> trial?.bubbles
+                        else -> assign(page, panels)
+                    }
+                    val actual = ordered ?: current(page)
                     times.add(System.nanoTime() - start)
-                    return panels to ordered
+                    return Triple(panels, ordered != null, actual)
                 }
-                val (panels, ordered) = measure()
+                val (panels, accepted, actual) = measure()
                 repeat(2) { measure() }
-                val actual = ordered ?: current(page).also { fallback++ }
+                if (!accepted) fallback++
+                if (accepted && page.name != "spread" && actual != page.bubbles) acceptedWrong++
                 assertEquals(page.name, page.bubbles.toSet(), actual.toSet())
                 assertEquals(page.name, page.bubbles.size, actual.size)
                 if (actual == page.bubbles) exact++ else failures.add(page.name)
@@ -332,10 +284,10 @@ class PanelEvaluationTest {
                     }
                 }
                 val matchedHere = matchedPanels(panels, page.panels)
-                if (lane == "fixed" || lane == "adaptive") {
-                    if (matchedHere != panels.size || matchedHere != page.panels.size || ordered == null) {
+                if (lane == "fixed" || lane == "components") {
+                    if (matchedHere != panels.size || matchedHere != page.panels.size || !accepted) {
                         println("$lane ${page.name} boxes=$matchedHere/${panels.size}/${page.panels.size} " +
-                            "usedCurrent=${ordered == null}")
+                            "usedCurrent=${!accepted}")
                     }
                 }
                 matched += matchedHere
@@ -347,7 +299,7 @@ class PanelEvaluationTest {
                 "independent=$independentExact/$independentCount " +
                 "independentAdjacent=$independentAdjacent/$independentTransitions " +
                 "compatibility=$compatibilityExact/2 zeroOne=$zeroOneExact/2 spreadUnscored=$spreadOrder " +
-                "panels=$matched/$predicted/$expected fallback=$fallback wrongLast=$wrongLast " +
+                "panels=$matched/$predicted/$expected fallback=$fallback wrongAccepted=$acceptedWrong wrongLast=$wrongLast " +
                 "medianMs=${sortedTimes[sortedTimes.size / 2] / 1e6} " +
                 "p95Ms=${sortedTimes[(sortedTimes.size * 95 + 99) / 100 - 1] / 1e6} " +
                 "failures=$failures")

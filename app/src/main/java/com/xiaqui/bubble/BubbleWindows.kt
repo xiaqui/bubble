@@ -421,11 +421,20 @@ internal class BubbleWindows(private val context: Context, private val manager: 
 
             private val panelPaint = Paint(paint).apply { color = 0xffd34e00.toInt() }
             private val panelLabel = Paint(label).apply { color = panelPaint.color }
+            private val roiPaint = Paint(paint).apply {
+                color = 0xff4169e1.toInt()
+                strokeWidth = context.dp(2).toFloat()
+            }
 
             override fun onDraw(canvas: Canvas) {
                 if (trial != null) {
-                    val uncertain = trial.fallback == PanelOrderFallback.AMBIGUOUS_ORDER ||
-                        trial.fallback == PanelOrderFallback.NO_SPLIT
+                    trial.roi?.let { box ->
+                        canvas.drawRect((box.left - area.left).toFloat(), (box.top - area.top).toFloat(),
+                            (box.right - area.left).toFloat(), (box.bottom - area.top).toFloat(), roiPaint)
+                    }
+                    val uncertain = trial.fallback != null &&
+                        trial.fallback != PanelOrderFallback.AMBIGUOUS_ASSIGNMENT &&
+                        trial.fallback != PanelOrderFallback.CONFLICTING_ORDERS
                     for ((index, box) in trial.panels.withIndex()) {
                         val x = (box.left - area.left).toFloat()
                         val y = (box.top - area.top).toFloat()

@@ -773,11 +773,12 @@ class ProjectionService : Service() {
         val orderStarted = SystemClock.elapsedRealtime()
         val trial = if (experimentalPanels) {
             val bitmap = shot.bitmap
-            val panelResult = tryExperimentalPanelOrder(true, result.bubbles, bitmap.width, bitmap.height) { y, row ->
+            val panelResult = tryExperimentalPanelOrder(true, result.bubbles, bitmap.width, bitmap.height,
+                area, shot.signature.modeButton) { y, row ->
                 bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
             }
             log("panel_order") {
-                "method=fixed_xy_cut panels=${panelResult?.panels?.size} " +
+                "method=roi_components roi=${panelResult?.roi} panels=${panelResult?.panels?.size} " +
                     "fallback=${panelResult?.fallback ?: "none"} ms=${SystemClock.elapsedRealtime() - orderStarted}"
             }
             panelResult
@@ -853,6 +854,10 @@ class ProjectionService : Service() {
                         PanelOrderFallback.AMBIGUOUS_ORDER -> R.string.panel_ambiguous_order
                         PanelOrderFallback.AMBIGUOUS_ASSIGNMENT -> R.string.panel_ambiguous_assignment
                         PanelOrderFallback.DETECTION_FAILED -> R.string.panel_detection_failed
+                        PanelOrderFallback.ROI_UNKNOWN -> R.string.panel_roi_unknown
+                        PanelOrderFallback.UNCERTAIN_COMPONENTS -> R.string.panel_uncertain_components
+                        PanelOrderFallback.CONFLICTING_ORDERS -> R.string.panel_conflicting_orders
+                        PanelOrderFallback.BUDGET_EXCEEDED -> R.string.panel_budget_exceeded
                     }
                     getString(R.string.panel_order_diagnostic, it.panels.size, getString(status))
                 }

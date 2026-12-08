@@ -52,4 +52,8 @@
     <string name="panel_ambiguous_order">従来順：コマ順が不明</string>
     <string name="panel_ambiguous_assignment">従来順：吹き出しの所属が不明</string>
     <string name="panel_detection_failed">従来順：コマ検出に失敗</string>
+    <string name="panel_roi_unknown">従来順：ページ領域が不明</string>
+    <string name="panel_uncertain_components">従来順：コマ候補の合体または重複</string>
+    <string name="panel_conflicting_orders">従来順：所属候補によって読み順が異なる</string>
+    <string name="panel_budget_exceeded">従来順：試験処理の上限</string>
 </resources>
