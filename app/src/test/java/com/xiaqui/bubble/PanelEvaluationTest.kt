@@ -36,6 +36,244 @@ class PanelEvaluationTest {
         }
     }
 
+    private fun fixture(
+        name: String,
+        panels: List<Box>,
+        bubbles: List<Bubble>,
+        ink: (Box, Int, Int) -> Boolean = { box, x, y -> box.contains(x, y) },
+        background: Int = WHITE
+    ): Page = Page(name, panels, bubbles) { x, y ->
+        if (panels.any { ink(it, x, y) }) DARK else background
+    }
+
+    private val grid = listOf(
+        Box(554, 40, 1040, 1110), Box(40, 40, 545, 1110),
+        Box(554, 1240, 1040, 2360), Box(40, 1240, 545, 2360)
+    )
+    private val gridBubbles = listOf(bubble(800, 200), bubble(200, 240),
+        bubble(800, 1440), bubble(200, 1500))
+
+    private fun evaluationPages(): List<Page> {
+        val mirror = listOf(Box(550, 40, 1040, 2360), Box(40, 40, 543, 1110),
+            Box(40, 1240, 543, 2360))
+        val uneven = listOf(Box(552, 40, 1040, 1810), Box(552, 1840, 1040, 2360),
+            Box(40, 40, 545, 2360))
+        val unevenBubbles = listOf(bubble(800, 210), bubble(800, 2050), bubble(210, 810))
+        fun frame(box: Box, x: Int, y: Int): Boolean =
+            box.contains(x, y) && (x < box.left + 3 || x >= box.right - 3 ||
+                y < box.top + 3 || y >= box.bottom - 3)
+        return listOf(
+            fixture("rows", grid, gridBubbles),
+            tallLeft(5, 2), tallLeft(10, -2), tallLeft(20, 4),
+            fixture("mirror", mirror, listOf(bubble(800, 210), bubble(210, 240), bubble(210, 1510))),
+            fixture("uneven", uneven, unevenBubbles),
+            fixture("white-interior", grid, gridBubbles, ::frame),
+            fixture("broken-frame", grid, gridBubbles, { box, x, y ->
+                frame(box, x, y) && !(x in 140..450 && y in 1240..1243)
+            }),
+            fixture("diagonal", uneven, unevenBubbles, { box, x, y ->
+                box.contains(x, y) && (box != uneven.last() || x + y > 630)
+            }),
+            fixture("inset-panel", listOf(grid[0], grid[1], Box(600, 550, 880, 850)),
+                listOf(gridBubbles[0], bubble(700, 660), gridBubbles[1])),
+            fixture("colored-margin", grid, gridBubbles, background = 0xffdfd9d0.toInt()),
+            fixture("spread", listOf(grid[0], grid[2], grid[1], grid[3]),
+                listOf(gridBubbles[0], gridBubbles[2], gridBubbles[1], gridBubbles[3])),
+            fixture("borderless", emptyList(), readingOrder(gridBubbles), background = DARK),
+            fixture("crossing", grid, readingOrder(gridBubbles + bubble(535, 510))),
+            fixture("silent-last", grid, gridBubbles.dropLast(1)),
+            fixture("zero", grid, emptyList()),
+            fixture("one", grid, gridBubbles.take(1))
+        )
+    }
+
+    // Separate panel geometry from assignment. An ambiguous page uses the current product order.
+    private fun assign(page: Page, panels: List<Box>): List<Bubble>? {
+        val ordered = strictOrder(panels) ?: return null
+        if (ordered.isEmpty()) return null
+        val groups = ordered.associateWith { mutableListOf<Bubble>() }
+        for (bubble in page.bubbles.reversed()) {
+            val box = bubble.bounds
+            val hits = ordered.filter { overlap(it, box) > 0 }
+            val panel = hits.singleOrNull() ?: return null
+            if (overlap(panel, box) != area(box)) return null
+            groups.getValue(panel).add(bubble)
+        }
+        return ordered.flatMap { readingOrder(groups.getValue(it)) }
+    }
+
+    private fun strictOrder(panels: List<Box>, overlapPercent: Int = 0): List<Box>? {
+        if (panels.size <= 1) return panels
+        for (horizontal in listOf(true, false)) {
+            val sorted = panels.sortedBy { if (horizontal) it.top else it.left }
+            for (index in 1 until sorted.size) {
+                val first = sorted.take(index)
+                val second = sorted.drop(index)
+                val start = if (horizontal) second.first().top else second.first().left
+                val crosses = first.any {
+                    val near = if (horizontal) it.top else it.left
+                    val far = if (horizontal) it.bottom else it.right
+                    (far - start) * 100 > (far - near) * overlapPercent
+                }
+                if (crosses) continue
+                val leading = strictOrder(if (horizontal) first else second, overlapPercent) ?: continue
+                val trailing = strictOrder(if (horizontal) second else first, overlapPercent) ?: continue
+                return leading + trailing
+            }
+        }
+        return null
+    }
+
+    private fun area(box: Box) = (box.right - box.left) * (box.bottom - box.top)
+
+    private fun overlap(a: Box, b: Box) =
+        (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0) *
+            (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
+
+    private fun matchedPanels(predictions: List<Box>, truth: List<Box>): Int {
+        val owners = IntArray(truth.size) { -1 }
+
+        fun match(prediction: Int, visited: BooleanArray): Boolean {
+            val panel = predictions[prediction]
+            for ((index, expected) in truth.withIndex()) {
+                val common = overlap(panel, expected)
+                if (visited[index] || 2 * common < area(panel) + area(expected) - common) continue
+                visited[index] = true
+                if (owners[index] == -1 || match(owners[index], visited)) {
+                    owners[index] = prediction
+                    return true
+                }
+            }
+            return false
+        }
+
+        return predictions.indices.count { match(it, BooleanArray(truth.size)) }
+    }
+
+    // Development-only XY-cut. Compare fixed white with estimated background and
+    // a small allowance for ink crossing the gutter. No pixels leave this test.
+    private fun detect(page: Page, adaptive: Boolean): List<Box> {
+        val background = if (adaptive) listOf(
+            page.pixel(0, 0), page.pixel(WIDTH - 1, 0),
+            page.pixel(0, HEIGHT - 1), page.pixel(WIDTH - 1, HEIGHT - 1)
+        ).map(::luma).sorted()[2] else 255
+        val ink = BooleanArray(WIDTH * HEIGHT) {
+            luma(page.pixel(it % WIDTH, it / WIDTH)) < background - 18
+        }
+
+        fun split(box: Box, depth: Int): List<Box> {
+            val columns = IntArray(box.right - box.left)
+            val rows = IntArray(box.bottom - box.top)
+            for (y in box.top until box.bottom) for (x in box.left until box.right) {
+                if (ink[y * WIDTH + x]) {
+                    columns[x - box.left]++
+                    rows[y - box.top]++
+                }
+            }
+            val left = columns.indexOfFirst { it > 0 }
+            if (left < 0) return emptyList()
+            val right = columns.indexOfLast { it > 0 } + 1
+            val top = rows.indexOfFirst { it > 0 }
+            val bottom = rows.indexOfLast { it > 0 } + 1
+            val bounds = Box(box.left + left, box.top + top, box.left + right, box.top + bottom)
+            for (horizontal in listOf(true, false)) {
+                if (depth == 8) break
+                val profile = if (horizontal) rows else columns
+                val axisStart = if (horizontal) top else left
+                val axisEnd = if (horizontal) bottom else right
+                val tolerance = if (adaptive) (if (horizontal) right - left else bottom - top) / 100 else 0
+                var index = axisStart + 40
+                while (index < axisEnd - 40) {
+                    val first = index
+                    while (index < axisEnd - 40 && profile[index] <= tolerance) index++
+                    if (index - first >= 3) {
+                        val cut = (first + index) / 2
+                        val parts = if (horizontal) {
+                            val y = box.top + cut
+                            listOf(bounds.copy(bottom = y), bounds.copy(top = y))
+                        } else {
+                            val x = box.left + cut
+                            listOf(bounds.copy(right = x), bounds.copy(left = x))
+                        }
+                        return parts.flatMap { split(it, depth + 1) }
+                    }
+                    if (index == first) index++
+                }
+            }
+            return listOf(bounds).filter { area(it) >= WIDTH * HEIGHT / 100 }
+        }
+
+        return split(Box(0, 0, WIDTH, HEIGHT), 0)
+    }
+
+    @Test fun strictBoundingBoxesAvoidTheQuarterOverlapCounterexample() {
+        val rightTop = Box(550, 0, 1040, 800)
+        val rightBottom = Box(550, 820, 1040, 1000)
+        val left = Box(40, 0, 545, 1000)
+        val input = listOf(left, rightBottom, rightTop)
+        assertEquals(listOf(rightTop, rightBottom, left), strictOrder(input))
+        // Allowing 25% overlap admits the row cut at y=820 through the tall left panel.
+        assertEquals(listOf(rightTop, left, rightBottom), strictOrder(input, overlapPercent = 25))
+    }
+
+    @Test fun oracleKeepsTallPanelGroupingAndRejectsACrossingAssignment() {
+        val split = tallLeft(5)
+        assertEquals(split.bubbles, assign(split, split.panels))
+        val crossing = evaluationPages().single { it.name == "crossing" }
+        assertEquals(null, assign(crossing, crossing.panels))
+    }
+
+    @Test fun comparesFixedFixturesWithoutDroppingOrDuplicatingBubbles() {
+        val pages = evaluationPages()
+        val lanes = listOf("current", "oracle", "fixed", "adaptive")
+        for (lane in lanes) {
+            var exact = 0
+            var adjacent = 0
+            var transitions = 0
+            var matched = 0
+            var predicted = 0
+            var expected = 0
+            var fallback = 0
+            var wrongLast = 0
+            val times = mutableListOf<Long>()
+            val failures = mutableListOf<String>()
+            for (page in pages) {
+                val start = System.nanoTime()
+                val panels = when (lane) {
+                    "oracle" -> page.panels
+                    "fixed" -> detect(page, adaptive = false)
+                    "adaptive" -> detect(page, adaptive = true)
+                    else -> emptyList()
+                }
+                val ordered = if (lane == "current") current(page) else assign(page, panels)
+                val actual = ordered ?: current(page).also { fallback++ }
+                times.add(System.nanoTime() - start)
+                assertEquals(page.name, page.bubbles.toSet(), actual.toSet())
+                assertEquals(page.name, page.bubbles.size, actual.size)
+                if (actual == page.bubbles) exact++ else failures.add(page.name)
+                if (actual.lastOrNull() != page.bubbles.lastOrNull()) wrongLast++
+                val truth = page.bubbles.zipWithNext()
+                transitions += truth.size
+                adjacent += actual.zipWithNext().count { it in truth }
+                val matchedHere = matchedPanels(panels, page.panels)
+                if (lane == "fixed" || lane == "adaptive") {
+                    if (matchedHere != panels.size || matchedHere != page.panels.size || ordered == null) {
+                        println("$lane ${page.name} boxes=$matchedHere/${panels.size}/${page.panels.size} " +
+                            "usedCurrent=${ordered == null}")
+                    }
+                }
+                matched += matchedHere
+                predicted += panels.size
+                expected += page.panels.size
+            }
+            val sortedTimes = times.sorted()
+            println("$lane exact=$exact/${pages.size} adjacent=$adjacent/$transitions " +
+                "panels=$matched/$predicted/$expected fallback=$fallback wrongLast=$wrongLast " +
+                "medianMs=${sortedTimes[pages.size / 2] / 1e6} p95Ms=${sortedTimes.last() / 1e6} " +
+                "failures=$failures")
+        }
+    }
+
     private companion object {
         const val WIDTH = 1080
         const val HEIGHT = 2400
