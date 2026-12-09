@@ -38,6 +38,9 @@ internal fun Context.hasUsageAccess(): Boolean =
 internal fun SharedPreferences.readingMode(): ReadingMode =
     ReadingMode.fromPreference(runCatching { getString(READING_MODE, null) }.getOrNull())
 
+internal fun SharedPreferences.experimentalPanels(): Boolean =
+    experimentalPanelOrderEnabled(runCatching { getString(PANEL_ORDER_PREFERENCE, null) }.getOrNull())
+
 class MainActivity : Activity() {
     private lateinit var recordTrace: CheckBox
     private lateinit var diagnostic: CheckBox
@@ -114,6 +117,13 @@ class MainActivity : Activity() {
             }
         }
         controls.addView(modeChoices)
+        controls.addView(CheckBox(this).apply {
+            setText(R.string.experimental_panel_order)
+            isChecked = preferences.experimentalPanels()
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putString(PANEL_ORDER_PREFERENCE, if (checked) "on" else "off").apply()
+            }
+        })
         showControls = CheckBox(this).apply {
             id = R.id.show_controls_checkbox
             setText(R.string.show_controls)
