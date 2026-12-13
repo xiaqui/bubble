@@ -49,4 +49,16 @@
     <string name="reading_trace_copy">動作ログをコピー</string>
     <string name="reading_trace_empty">コピーできる動作ログがありません</string>
     <string name="reading_trace_copied">動作ログをコピーしました</string>
+    <string name="offline_booklive">BookLive オフライン</string>
+    <string name="offline_shortcut_name">BookLive</string>
+    <string name="offline_shortcut_reader_missing">BookLiveを起動できないためショートカットを作成できません。アプリのインストールと有効化を確認してください。</string>
+    <string name="offline_shortcut_icon_failed">BookLiveのアイコンを取得できなかったため、ショートカットを作成できません。</string>
+    <string name="offline_confirm">画面共有を許可すると、Wi‑FiをオフにしてからBookLiveを起動します。ダウンロード済みの書籍を読むときに使います。</string>
+    <string name="offline_continue">画面共有へ</string>
+    <string name="offline_wait">Wi‑Fiがオフになるのを確認しています。</string>
+    <string name="offline_unsupported">BookLiveオフライン起動はAndroid 6用です。</string>
+    <string name="offline_cancelled">BookLiveオフライン起動を中止しました。</string>
+    <string name="offline_wifi_failed">Wi‑Fiがオフになったことを確認できなかったため、BookLiveの起動を中止しました。</string>
+    <string name="offline_launch_failed">Wi‑Fiはオフですが、BookLiveを起動できませんでした。必要なときはAndroidの設定からWi‑Fiをオンにしてください。</string>
+    <string name="offline_restore_wifi">Wi‑Fiがオフになっている場合は、必要に応じてAndroidの設定からオンにしてください。</string>
 </resources>
