@@ -2,6 +2,9 @@ package com.xiaqui.bubble
 
 internal const val OFFLINE_BOOKLIVE_API = 23
 
+// Bound the bitmap sent in the legacy launcher result, without rescaling the icon.
+internal fun offlineShortcutIconFits(width: Int, height: Int): Boolean = width in 1..256 && height in 1..256
+
 internal enum class WifiPower { DISABLED, ENABLED, CHANGING, UNAVAILABLE }
 internal enum class OfflineLaunchStep { WAIT, READY, FAILED, CANCELLED }
 

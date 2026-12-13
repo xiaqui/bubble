@@ -3,8 +3,11 @@ package com.xiaqui.bubble
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -191,15 +194,46 @@ class OfflineShortcutActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT == OFFLINE_BOOKLIVE_API && intent.action == Intent.ACTION_CREATE_SHORTCUT) {
-            val launch = Intent(this, OfflineBookLiveActivity::class.java)
-            val result = Intent()
-                .putExtra(Intent.EXTRA_SHORTCUT_INTENT, launch)
-                .putExtra(Intent.EXTRA_SHORTCUT_NAME, getString(R.string.offline_booklive))
-                .putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
-                    Intent.ShortcutIconResource.fromContext(this, R.drawable.ic_bubble))
-            setResult(RESULT_OK, result)
+        if (Build.VERSION.SDK_INT != OFFLINE_BOOKLIVE_API || intent.action != Intent.ACTION_CREATE_SHORTCUT) {
+            finish()
+            return
         }
+        val reader = readerLaunch(ReaderApp.BOOKLIVE)?.component
+        if (reader == null) {
+            cancelShortcut(R.string.offline_shortcut_reader_missing)
+            return
+        }
+        val icon = runCatching { bookLiveIcon(reader) }.getOrNull()
+        if (icon == null) {
+            cancelShortcut(R.string.offline_shortcut_icon_failed)
+            return
+        }
+        val result = Intent()
+            .putExtra(Intent.EXTRA_SHORTCUT_INTENT, Intent(this, OfflineBookLiveActivity::class.java))
+            .putExtra(Intent.EXTRA_SHORTCUT_NAME, getString(R.string.offline_shortcut_name))
+            .putExtra(Intent.EXTRA_SHORTCUT_ICON, icon)
+        setResult(RESULT_OK, result)
+        finish()
+    }
+
+    private fun bookLiveIcon(reader: ComponentName): Bitmap? {
+        val activity = packageManager.getActivityInfo(reader, 0)
+        val iconId = activity.iconResource
+        if (iconId == 0) return null
+        // Load the launcher's declared resource, without substituting a generic app icon.
+        val icon = packageManager.getDrawable(reader.packageName, iconId, activity.applicationInfo) ?: return null
+        val width = icon.intrinsicWidth
+        val height = icon.intrinsicHeight
+        if (!offlineShortcutIconFits(width, height)) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, width, height)
+        icon.draw(Canvas(bitmap))
+        return bitmap
+    }
+
+    private fun cancelShortcut(message: Int) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        setResult(RESULT_CANCELED)
         finish()
     }
 }

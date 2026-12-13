@@ -11,6 +11,15 @@ class OfflineBookLiveAttemptTest {
         assertTrue(acceptConsent(granted = true, now = 0))
     }
 
+    @Test fun acceptsNativeIconDimensionsOnlyWhenTheyFitTheLauncherResult() {
+        assertTrue(offlineShortcutIconFits(96, 96))
+        assertTrue(offlineShortcutIconFits(256, 192))
+        assertFalse(offlineShortcutIconFits(0, 96))
+        assertFalse(offlineShortcutIconFits(96, -1))
+        assertFalse(offlineShortcutIconFits(257, 192))
+        assertFalse(offlineShortcutIconFits(192, 257))
+    }
+
     @Test fun ignoresUnapprovedUnsupportedAndDuplicateRequests() {
         val otherApi = OfflineBookLiveAttempt(24)
         assertFalse(otherApi.requestConsent(allowed = true, bookLiveAvailable = true))
