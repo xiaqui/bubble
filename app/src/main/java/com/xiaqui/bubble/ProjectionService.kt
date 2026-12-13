@@ -222,8 +222,6 @@ class ProjectionService : Service() {
             demo = intent.getBooleanExtra(DEMO, false)
             fixed = intent.getBooleanExtra(FIXED, false)
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
-            bookTurn = Build.VERSION.SDK_INT >= 24 && !demo && !fixed && !diagnostics &&
-                intent.getBooleanExtra(BOOK_TURN, false)
             showControls = intent.getBooleanExtra(SHOW_CONTROLS, false)
             zoomScale = ZoomLevels.scale(intent.getIntExtra(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX))
             if (!checkSession() || !deviceReady()) {
@@ -233,10 +231,14 @@ class ProjectionService : Service() {
             if (!demo && !fixed && !diagnostics) {
                 @Suppress("DEPRECATION")
                 val launch = intent.getParcelableExtra<ComponentName>(READER_LAUNCH)
-                if (launch == null || launch.packageName !in BOOKLIVE_PACKAGES) {
+                val reader = ReaderApp.parse(intent.getStringExtra(READER_APP))
+                if (reader == null || launch == null ||
+                    !reader.acceptsLaunch(launch.packageName, launch) { packageLaunch(it)?.component }) {
                     stopSession(R.string.reader_unavailable)
                     return START_NOT_STICKY
                 }
+                bookTurn = reader.allowsPageTurn(Build.VERSION.SDK_INT) &&
+                    intent.getBooleanExtra(BOOK_TURN, false)
                 configureReader(launch)
                 zoomMode.enable(readerPreferences.readingMode())
             }
@@ -1351,6 +1353,7 @@ class ProjectionService : Service() {
         fun hasReadingSession(): Boolean = runningReader != null
         const val SHARING_ENDED = "sharing_ended"
         const val READER_LAUNCH = "reader_launch"
+        const val READER_APP = "reader_app"
         const val RECORD_TRACE = "record_trace"
         const val BOOK_TURN = "book_turn"
         private const val PAUSE_POLL_MS = 1_500L
