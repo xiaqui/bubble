@@ -41,6 +41,18 @@ internal fun SharedPreferences.readingMode(): ReadingMode =
 internal fun Context.packageLaunch(pkg: String): Intent? =
     runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
 
+internal const val ZOOM_LEVEL = "zoom_level"
+internal const val SHOW_CONTROLS = "show_controls"
+
+internal fun Context.readerLaunch(reader: ReaderApp): Intent? =
+    reader.findLaunch(this::packageLaunch) { it.component?.packageName }
+
+internal fun Context.startProjectionSession(intent: Intent): Boolean {
+    stopService(Intent(this, ProjectionService::class.java))
+    return if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) != null
+    else startService(intent) != null
+}
+
 class MainActivity : Activity() {
     private lateinit var recordTrace: CheckBox
     private lateinit var diagnostic: CheckBox
@@ -283,8 +295,7 @@ class MainActivity : Activity() {
             .putExtra(ProjectionService.RECORD_TRACE, launch != null && recordTrace.isChecked)
             .putExtra(ProjectionService.BOOK_TURN, !demo && bookTurn?.isChecked == true)
         recordTrace.isChecked = false
-        stopService(Intent(this, ProjectionService::class.java))
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        startProjectionSession(intent)
         if (demo) startActivity(Intent(this, DemoActivity::class.java))
         else if (launch == null) moveTaskToBack(true)
         else if (!runCatching { startActivity(launch); true }.getOrDefault(false)) {
@@ -299,9 +310,6 @@ class MainActivity : Activity() {
         return false
     }
 
-    private fun readerLaunch(reader: ReaderApp): Intent? =
-        reader.findLaunch(this::packageLaunch) { it.component?.packageName }
-
     private fun readerForRequest(request: Int): ReaderApp? = when (request) {
         READER -> ReaderApp.BOOKLIVE
         KOBO_READER -> ReaderApp.KOBO
@@ -313,7 +321,5 @@ class MainActivity : Activity() {
         const val DEMO = 2
         const val KOBO_READER = 3
         const val READER_APP = "reader_app"
-        const val ZOOM_LEVEL = "zoom_level"
-        const val SHOW_CONTROLS = "show_controls"
     }
 }

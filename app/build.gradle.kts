@@ -9,8 +9,8 @@ android {
         applicationId = "com.xiaqui.bubble"
         minSdk = 23
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.4.7"
+        versionCode = 25
+        versionName = "0.4.8"
     }
     buildTypes {
         getByName("debug") { applicationIdSuffix = ".debug" }
