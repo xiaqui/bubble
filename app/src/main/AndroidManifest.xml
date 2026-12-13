@@ -10,6 +10,8 @@
     <queries>
         <package android:name="jp.booklive.reader" />
         <package android:name="jp.booklive.reader2" />
+        <package android:name="jp.co.rakuten.kobo" />
+        <package android:name="com.kobobooks.android" />
     </queries>
     <application android:allowBackup="false" android:label="@string/app_name"
         android:icon="@drawable/ic_bubble" android:theme="@android:style/Theme.Material.Light.NoActionBar">

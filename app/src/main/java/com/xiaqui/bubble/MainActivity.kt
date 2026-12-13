@@ -38,12 +38,16 @@ internal fun Context.hasUsageAccess(): Boolean =
 internal fun SharedPreferences.readingMode(): ReadingMode =
     ReadingMode.fromPreference(runCatching { getString(READING_MODE, null) }.getOrNull())
 
+internal fun Context.packageLaunch(pkg: String): Intent? =
+    runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+
 class MainActivity : Activity() {
     private lateinit var recordTrace: CheckBox
     private lateinit var diagnostic: CheckBox
     private lateinit var fixed: CheckBox
     private lateinit var showControls: CheckBox
     private lateinit var zoom: Spinner
+    private lateinit var readerChoice: Spinner
     private var bookTurn: CheckBox? = null
     private var bookTurnStatus: TextView? = null
     private lateinit var sharingStatus: TextView
@@ -180,7 +184,27 @@ class MainActivity : Activity() {
             Toast.makeText(this, if (trace == null) R.string.reading_trace_empty else R.string.reading_trace_copied,
                 Toast.LENGTH_SHORT).show()
         }
-        button(R.string.start_reader) { askForProjection(READER) }
+        controls.addView(TextView(this).apply { setText(R.string.reader_choice) })
+        val preferred = ReaderApp.fromPreference(
+            runCatching { preferences.getString(READER_APP, null) }.getOrNull()
+        )
+        readerChoice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(getString(R.string.reader_booklive), getString(R.string.reader_kobo)))
+            setSelection(preferred.ordinal)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    preferences.edit().putString(READER_APP, ReaderApp.entries[position].preference).apply()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+        }
+        controls.addView(readerChoice)
+        button(R.string.start_reader) {
+            val chosen = ReaderApp.entries.getOrElse(readerChoice.selectedItemPosition) { ReaderApp.BOOKLIVE }
+            askForProjection(if (chosen == ReaderApp.KOBO) KOBO_READER else READER)
+        }
         button(R.string.start_demo) { askForProjection(DEMO) }
         resumeReader = Button(this).apply {
             setText(R.string.confirm_reader_action)
@@ -215,7 +239,9 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.grant_access, Toast.LENGTH_LONG).show()
             return
         }
-        if (request == READER && !fixed.isChecked && !diagnostic.isChecked && readerLaunch() == null) {
+        val reader = readerForRequest(request)
+        if (!supportsCaptureMode(reader)) return
+        if (reader != null && !fixed.isChecked && !diagnostic.isChecked && readerLaunch(reader) == null) {
             Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_LONG).show()
             return
         }
@@ -231,14 +257,16 @@ class MainActivity : Activity() {
     @Deprecated("The platform supplies the MediaProjection consent through this callback.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != READER && requestCode != DEMO) return
+        val reader = readerForRequest(requestCode)
+        if (reader == null && requestCode != DEMO) return
         if (resultCode != RESULT_OK || data == null) {
             Toast.makeText(this, R.string.capture_denied, Toast.LENGTH_LONG).show()
             return
         }
+        if (!supportsCaptureMode(reader)) return
         val demo = requestCode == DEMO
-        val launch = if (!demo && !fixed.isChecked && !diagnostic.isChecked) {
-            readerLaunch() ?: run {
+        val launch = if (reader != null && !fixed.isChecked && !diagnostic.isChecked) {
+            readerLaunch(reader) ?: run {
                 Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_LONG).show()
                 return
             }
@@ -246,6 +274,7 @@ class MainActivity : Activity() {
         val intent = Intent(this, ProjectionService::class.java)
             .putExtra(ProjectionService.CONSENT, data)
             .putExtra(ProjectionService.READER_LAUNCH, launch?.component)
+            .putExtra(ProjectionService.READER_APP, reader?.preference)
             .putExtra(ProjectionService.DEMO, demo)
             .putExtra(ProjectionService.FIXED, fixed.isChecked)
             .putExtra(ProjectionService.DIAGNOSTICS, diagnostic.isChecked)
@@ -264,14 +293,26 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun readerLaunch(): Intent? = BOOKLIVE_PACKAGES.firstNotNullOfOrNull { pkg ->
-        runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
-            ?.takeIf { it.component?.packageName == pkg }
+    private fun supportsCaptureMode(reader: ReaderApp?): Boolean {
+        if (reader?.supportsCaptureMode(fixed.isChecked, diagnostic.isChecked) != false) return true
+        Toast.makeText(this, R.string.kobo_normal_capture, Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    private fun readerLaunch(reader: ReaderApp): Intent? =
+        reader.findLaunch(this::packageLaunch) { it.component?.packageName }
+
+    private fun readerForRequest(request: Int): ReaderApp? = when (request) {
+        READER -> ReaderApp.BOOKLIVE
+        KOBO_READER -> ReaderApp.KOBO
+        else -> null
     }
 
     private companion object {
         const val READER = 1
         const val DEMO = 2
+        const val KOBO_READER = 3
+        const val READER_APP = "reader_app"
         const val ZOOM_LEVEL = "zoom_level"
         const val SHOW_CONTROLS = "show_controls"
     }
