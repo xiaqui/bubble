@@ -29,7 +29,7 @@ Java 17、Android SDK 35、Gradle 8.7で \`gradle testDebugUnitTest lintDebug as
 
 [仕様](TASK.md) · [検収手順と進捗](docs/WORK_PROGRESS.md)
 
-### 楽天Kobo（0.5.2・安定系）
+### 楽天Kobo（0.4.7・安定系）
 
 Z3TCでは開始画面で「楽天Kobo」と「指定💬拡大」を選び、共有を開始します。初回は漫画を開き、右下の＋で読書画面を確認します。吹き出しを押して拡大し、拡大画像をもう一度押して原寸に戻します。同じページの任意の吹き出しを再選択できます。ページはKoboで手動でめくります。
 
