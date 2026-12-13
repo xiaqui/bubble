@@ -372,3 +372,11 @@ main `dc3e8fb` の第22節と倫の[差戻し](https://github.com/xiaqui/bubble/
 既存のBookLive起動先解決で得たActivityのアイコンリソースを端末のPackageManagerから読み、Drawableをその固有寸法でARGB Bitmapに描画して旧 `EXTRA_SHORTCUT_ICON` で返す。画像の同梱・通信・加飾は行わない。旧ランチャーへの結果転送を考慮し、幅・高さが1〜256pxの範囲外、またはリソースが取得できない場合は案内して作成を中止する。BookLiveの起動先が解決できない場合も別の案内で中止する。ショートカットの遷移先は専用の同意・Wi-Fi確認入口のまま。版は0.4.8/code 25。
 
 Kotlin/JUnit 124件成功。Bitmap寸法判定の境界を追加し、独立再レビューで追加指摘なし。Z3TCで端末のBookLiveアイコンと名称、ホームが付けるバッジ、起動後のオフライン案内と専用経路を実機検収する。
+
+## 0.4.9 / code 26 — オフライン起動専用画面の履歴表示
+
+第23節を検収済み0.4.8のmerge後のmain `2761fae` から実装。着手時の公開最大は0.4.8/code 25で、v0.4.9のtagとReleaseは未公開。オフライン起動専用 `OfflineBookLiveActivity` のみに `android:excludeFromRecents="true"` を指定した。既存のsingleTaskと専用taskAffinityを使用する。配置済み「BookLive」ショートカットは引き続き使える。
+
+Manifestを構造比較し、追加属性の対象が専用Activity一つだけであることと、従来のタスク分離・サービス設定を確認した。Kotlin/JUnit 124件成功。独立レビューで追加指摘なし。
+
+Z3TCは既存のBookLiveショートカットから共有・Wi-Fi OFF・BookLive起動を行い、アプリ履歴にBookLiveが残り、オフライン起動専用画面だけが表示されないことを確認する。履歴からBookLiveに戻ったあと吹き出し拡大が続くこと、通常BubbleとKobo、取消・失敗後の再起動も確認する。履歴の表示と端末上の共有継続は未検証。
