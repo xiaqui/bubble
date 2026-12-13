@@ -45,4 +45,15 @@
     <string name="reading_trace_copy">動作ログをコピー</string>
     <string name="reading_trace_empty">コピーできる動作ログがありません</string>
     <string name="reading_trace_copied">動作ログをコピーしました</string>
+    <string name="experimental_panel_order">コマ認識・読み順（試験）</string>
+    <string name="panel_order_diagnostic">コマ候補 %1$d件　%2$s</string>
+    <string name="panel_order_applied">試験順を使用</string>
+    <string name="panel_no_split">従来順：分割なし</string>
+    <string name="panel_ambiguous_order">従来順：コマ順が不明</string>
+    <string name="panel_ambiguous_assignment">従来順：吹き出しの所属が不明</string>
+    <string name="panel_detection_failed">従来順：コマ検出に失敗</string>
+    <string name="panel_roi_unknown">従来順：ページ領域が不明</string>
+    <string name="panel_uncertain_components">従来順：コマ候補の合体または重複</string>
+    <string name="panel_conflicting_orders">従来順：所属候補によって読み順が異なる</string>
+    <string name="panel_budget_exceeded">従来順：試験処理の上限</string>
 </resources>

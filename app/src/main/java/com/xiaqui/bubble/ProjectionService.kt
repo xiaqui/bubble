@@ -49,6 +49,7 @@ class ProjectionService : Service() {
     private var demo = false
     private var fixed = false
     private var diagnostics = false
+    private var experimentalPanels = false
     private var bookTurn = false
     private var showControls = false
     private var confirmedReader: ReaderWindow? = null
@@ -222,6 +223,7 @@ class ProjectionService : Service() {
             demo = intent.getBooleanExtra(DEMO, false)
             fixed = intent.getBooleanExtra(FIXED, false)
             diagnostics = intent.getBooleanExtra(DIAGNOSTICS, false)
+            experimentalPanels = !demo && !fixed && readerPreferences.experimentalPanels()
             bookTurn = Build.VERSION.SDK_INT >= 24 && !demo && !fixed && !diagnostics &&
                 intent.getBooleanExtra(BOOK_TURN, false)
             showControls = intent.getBooleanExtra(SHOW_CONTROLS, false)
@@ -255,7 +257,7 @@ class ProjectionService : Service() {
                 @Suppress("DEPRECATION")
                 val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
                 trace = ReadingTrace.start(version ?: "unknown", SystemClock::elapsedRealtime)
-                log("session_start") { "mode=${zoomMode.mode}" }
+                log("session_start") { "mode=${zoomMode.mode} experimental_panels=$experimentalPanels" }
             }
             readerPreferences.edit().remove(SHARING_ENDED).apply()
             runningReader = if (readerContinuity != null) this else null
@@ -461,6 +463,9 @@ class ProjectionService : Service() {
             automatic -> zoomMode.refresh()
             readerContinuity != null -> zoomMode.enable(readerPreferences.readingMode())
             else -> zoomMode.enable()
+        }
+        if (!automatic && reason == "start") {
+            experimentalPanels = !demo && !fixed && readerPreferences.experimentalPanels()
         }
         if (!automatic && readerContinuity != null) recovery.reset()
         confirmedReader = null
@@ -752,7 +757,8 @@ class ProjectionService : Service() {
             shot.bitmap.recycle()
             return
         }
-        if (result == null || readerContinuity == null && result.bubbles.isEmpty()) {
+        if (result == null || readerContinuity == null && result.bubbles.isEmpty() &&
+            !(diagnostics && experimentalPanels)) {
             shot.bitmap.recycle()
             main.post {
                 if (accepts(generation, modeToken) && atTarget()) {
@@ -765,7 +771,19 @@ class ProjectionService : Service() {
         }
 
         val orderStarted = SystemClock.elapsedRealtime()
-        val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height,
+        val trial = if (experimentalPanels) {
+            val bitmap = shot.bitmap
+            val panelResult = tryExperimentalPanelOrder(true, result.bubbles, bitmap.width, bitmap.height,
+                area, shot.signature.modeButton) { y, row ->
+                bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+            }
+            log("panel_order") {
+                "method=roi_components roi=${panelResult?.roi} panels=${panelResult?.panels?.size} " +
+                    "fallback=${panelResult?.fallback ?: "none"} ms=${SystemClock.elapsedRealtime() - orderStarted}"
+            }
+            panelResult
+        } else null
+        val sorted = trial?.bubbles ?: panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height,
             shot.signature.modeButton, shot.bitmap::getPixel)
         val verifyStarted = SystemClock.elapsedRealtime()
         val orderMs = verifyStarted - orderStarted
@@ -802,7 +820,7 @@ class ProjectionService : Service() {
                         waitingMessage = null
                         indicateRecognition { verifiedResult(empty = sorted.isEmpty()) }
                     }
-                    if (sorted.isEmpty()) {
+                    if (sorted.isEmpty() && !(diagnostics && trial != null)) {
                         recycleReading("verified_empty")
                         shot.bitmap.recycle()
                         showLauncher(if (readerContinuity == null) R.string.no_bubbles else null)
@@ -815,7 +833,7 @@ class ProjectionService : Service() {
                         }
                     }
                     showResult(shot, sorted, result, started, orderMs,
-                        SystemClock.elapsedRealtime() - verifyStarted, modeToken, keepOriginal)
+                        SystemClock.elapsedRealtime() - verifyStarted, modeToken, keepOriginal, trial)
                 }
             }
         }
@@ -823,19 +841,36 @@ class ProjectionService : Service() {
 
     private fun showResult(
         shot: Shot, sorted: List<Bubble>, result: Detection, started: Long, orderMs: Long,
-        verifyMs: Long, modeToken: Int?, keepOriginal: Boolean
+        verifyMs: Long, modeToken: Int?, keepOriginal: Boolean, trial: ExperimentalPanelResult?
     ) {
         if (diagnostics) {
             shot.bitmap.recycle()
             window {
-                val display = windows.outlines(area, sorted)
+                val display = windows.outlines(area, sorted, trial)
+                val panelStatus = trial?.let {
+                    val status = when (it.fallback) {
+                        null -> R.string.panel_order_applied
+                        PanelOrderFallback.NO_SPLIT -> R.string.panel_no_split
+                        PanelOrderFallback.AMBIGUOUS_ORDER -> R.string.panel_ambiguous_order
+                        PanelOrderFallback.AMBIGUOUS_ASSIGNMENT -> R.string.panel_ambiguous_assignment
+                        PanelOrderFallback.DETECTION_FAILED -> R.string.panel_detection_failed
+                        PanelOrderFallback.ROI_UNKNOWN -> R.string.panel_roi_unknown
+                        PanelOrderFallback.UNCERTAIN_COMPONENTS -> R.string.panel_uncertain_components
+                        PanelOrderFallback.CONFLICTING_ORDERS -> R.string.panel_conflicting_orders
+                        PanelOrderFallback.BUDGET_EXCEEDED -> R.string.panel_budget_exceeded
+                    }
+                    getString(R.string.panel_order_diagnostic, it.panels.size, getString(status))
+                }
+                if (panelStatus != null) display.text = panelStatus
                 val total = SystemClock.elapsedRealtime() - started
                 main.postDelayed({
                     if (display.isAttachedToWindow) {
                         val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss
                         display.text = getString(R.string.timing_detail, sorted.size, shot.captureMs, shot.convertMs,
                             result.preprocessMs, result.modelInitMs, result.inferenceMs, result.maskMs, orderMs,
-                            verifyMs, total, memory / 1024)
+                            verifyMs, total, memory / 1024).let { timing ->
+                            if (panelStatus == null) timing else "$panelStatus\n$timing"
+                        }
                     }
                 }, 250)
             }

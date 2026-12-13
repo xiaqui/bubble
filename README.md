@@ -28,3 +28,7 @@
 Java 17、Android SDK 35、Gradle 8.7で \`gradle testDebugUnitTest lintDebug assembleDebug\` を実行する。開発APKのIDは \`com.xiaqui.bubble.debug\`、正式版は \`com.xiaqui.bubble\`。開発APKは標準のdebug鍵を使う。
 
 [仕様](TASK.md) · [検収手順と進捗](docs/WORK_PROGRESS.md)
+
+### コマ認識・読み順の試験
+
+開始画面で「コマ認識・読み順（試験）」を選び、画面共有を開始し直すと試験方式を使用します。既定はOFFです。枠を確認する場合は開始画面で「検出枠を表示」も選び、「ブックライブで開始」から共有を許可して読書画面へ移り、オーバーレイの＋を押します。青枠が解析範囲、橙のP番号が試験のコマ候補順、P?は順序不明、緑の数字が実際の吹き出し順です。画面下の表示で試験順の採用・保留理由を確認できます。通常読書で比較するときは「検出枠を表示」をOFFに戻します。
