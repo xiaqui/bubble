@@ -1,0 +1,13 @@
+{
+  "seat": "C",
+  "repository": "xiaqui/bubble",
+  "pr": 17,
+  "order_id": "bubble-task24-practical-integration-vc27-29",
+  "hold_comment_id": 8159286626,
+  "resume_claim": "4d4ab47481586795d1c8c13fa441b09288514043",
+  "task_id": "6b32a20b-44d8-83ee-9563-243dd16a2091",
+  "turn_id": "01a2be0a-9ed4-7466-93e7-ad10d422121e",
+  "admission": "started",
+  "observed_status": "inProgress",
+  "note": "saved Bubble environment diagnostic ready; original task conditional environment verification; no new product task"
+}
