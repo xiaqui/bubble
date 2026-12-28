@@ -1,0 +1,19 @@
+{
+  "seat": "C",
+  "repository": "xiaqui/bubble",
+  "pr": 17,
+  "order_id": "bubble-task24-practical-integration-vc27-29",
+  "hold_comment_id": 8159286626,
+  "task_id": "6b32a20b-44d8-83ee-9563-243dd16a2091",
+  "prior_turn": "01a2bdc9-0970-7086-823c-a25b4037ac0f",
+  "fixed_task_commit": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "fixed_task_blob": "9ee90abcd294c6e24981af7316085907d68c25b7",
+  "lock_commit": "cc3e0db1de169f589212277c7cb694c0a8bf88a7",
+  "guard_commit": "0221be268536269f5892714670a7e7fd7260f2a1",
+  "receipt_commit": "9e718fe84998e9e199779b72a72865f15c3cd4c5",
+  "diagnostic_task": "6b32b255-1590-83e8-b81e-e9cd0d05c014",
+  "diagnostic_status": "completed; saved bubble config ready, correct repo, JDK17.0.14 and Gradle8.7; cached main one TASK-only commit behind, untracked app/build/ preserved",
+  "note": "original task displayed in same account Codex and idle; original executor not independently started; resume only conditionally after same task environment and fixed head validation; no new product task",
+  "claim": "bubble-8159286626-20261229-resume",
+  "time": "2026-12-28T19:04:28.427Z"
+}
