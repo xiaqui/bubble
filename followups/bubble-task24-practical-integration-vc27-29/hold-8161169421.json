@@ -1,0 +1,16 @@
+{
+  "seat": "C",
+  "repository": "xiaqui/bubble",
+  "pr": 17,
+  "order_id": "bubble-task24-practical-integration-vc27-29",
+  "hold_comment_id": 8161169421,
+  "prior_hold": 8159286626,
+  "task_id": "6b32a20b-44d8-83ee-9563-243dd16a2091",
+  "turn_id": "01a2be0a-9ed4-7466-93e7-ad10d422121e",
+  "task_commit": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "head": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "stage": "24.1",
+  "status": "blocked_original_executor_startup_failed",
+  "details": "saved config native diagnostic ready, but original executor 5b888758ba60819194297e6bb657ba2e remains failed to query executor configuration capabilities; same task turn terminal, zero product implementation, build, test, push or APK; no approval pending",
+  "resume": "no further retries; preserve existing lock and guard; separate replacement native task needs explicit authorization and formal handoff"
+}
