@@ -1,0 +1,15 @@
+{
+  "seat": "C",
+  "repository": "xiaqui/bubble",
+  "pr": 17,
+  "order_id": "bubble-task24-practical-integration-vc27-29",
+  "hold_comment_id": 8159286626,
+  "task_id": "6b32a20b-44d8-83ee-9563-243dd16a2091",
+  "turn_id": "01a2bdc9-0970-7086-823c-a25b4037ac0f",
+  "task_commit": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "head": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "stage": "24.1",
+  "status": "blocked_environment_startup_failed",
+  "details": "failed to query executor configuration capabilities; prior turn completed with hold; no product modification, build, test, review or APK; no approval pending",
+  "resume": "not sent; same task only after actual execution environment recovery is verified"
+}
