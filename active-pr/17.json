@@ -1,0 +1,18 @@
+{
+  "schema": "C-seat-dispatch-v1",
+  "seat": "C",
+  "coordinator": "ふわろん",
+  "repository": "xiaqui/bubble",
+  "pr": 17,
+  "branch": "work/bubble-practical-integration",
+  "order_id": "bubble-task24-practical-integration-vc27-29",
+  "task_commit": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "task_blob": "9ee90abcd294c6e24981af7316085907d68c25b7",
+  "base_sha": "330453c18fa86b7ce7d8cf466529fbc50cbe1fb9",
+  "head_sha": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "start_comment_id": 8159155650,
+  "claim_id": "42a41fda-02e7-11f2-9d8c-12a80697f978",
+  "claim_time_utc": "2026-12-28T17:51:09.135Z",
+  "stage": "active_pr_guard",
+  "order_lock_commit": "cc3e0db1de169f589212277c7cb694c0a8bf88a7"
+}
