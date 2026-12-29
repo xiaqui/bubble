@@ -1,0 +1,17 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "pr": 17,
+  "branch": "work/bubble-practical-integration",
+  "stage": "24.1",
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "fixed_task_commit": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "fixed_task_blob": "9ee90abcd294c6e24981af7316085907d68c25b7",
+  "head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "request": 8188631515,
+  "replacement_receipt": "e9c86b654410d6cc497dfa3775097de92eb9e59c",
+  "recovery_claim": "57bfd7c5c88d081b55c03dff784ba462cca4f035",
+  "recovery_receipt": "005cbbfcf9c021c05e3a14ed12d830afe90b865d",
+  "terminal_turn": "01a2c223-8e94-7325-b3f2-26350b0a4953",
+  "time": "2026-12-29T14:26:12.353Z"
+}
