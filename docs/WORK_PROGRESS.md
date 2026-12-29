@@ -380,3 +380,13 @@ Kotlin/JUnit 124件成功。Bitmap寸法判定の境界を追加し、独立再�
 Manifestを構造比較し、追加属性の対象が専用Activity一つだけであることと、従来のタスク分離・サービス設定を確認した。Kotlin/JUnit 124件成功。独立レビューで追加指摘なし。
 
 Z3TCは既存のBookLiveショートカットから共有・Wi-Fi OFF・BookLive起動を行い、アプリ履歴にBookLiveが残り、オフライン起動専用画面だけが表示されないことを確認する。履歴からBookLiveに戻ったあと吹き出し拡大が続くこと、通常BubbleとKobo、取消・失敗後の再起動も確認する。履歴の表示と端末上の共有継続は未検証。
+
+## 24.1 — 0.4.10 / code 27 Wi-Fi復帰候補
+
+[Draft PR #17](https://github.com/xiaqui/bubble/pull/17) の `work/bubble-practical-integration`。発注 `bubble-task24-practical-integration-vc27-29`、代替実タスク `6b338b90-d984-83ee-b68a-6750a12c00fc`。main `330453c18fa86b7ce7d8cf466529fbc50cbe1fb9`、固定TASK親 `22f3c002f30a6f337cb1114ad1d2e4d2df5730d8`、blob `9ee90abcd294c6e24981af7316085907d68c25b7`。候補headはこの節を追加したcommit（`git log -1 --format=%H --diff-filter=A -- RELEASE.md`、完全SHAはPR Conversationにも記録）。全公開タグのGradle版を照合。最大はv0.4.9/code26で、v0.5.0/1は22/23、候補3タグなし。
+
+- API23の専用入口で実ONと無効化要求の受理を確認した世代だけが対象。OFF確認後、通常画面の根拠、取消、起動失敗、共有終了または約20秒の期限でONを一度だけ要求し、最大8秒実ONを確認。手動変更の検知、長時間の中断、状態不明は自動操作終了。OFF要求前に設定通知と未確認フラグを用意し、再生成時に操作権や同意を再構成せず次回入口で案内する。強制停止中やOS通知の抑止中の自動復帰は保証しない。
+- API23 UsageEventsでは同期失敗トーストの本文を取得できない。固有の本棚Activity名も未確認。起動対象の前面イベントを撮像前後で照合し、既存共有から40×60点を直接標本化。白地の中央オレンジ、続く複数領域に明暗差のある通常画面2回を条件とし、下部オレンジ帯は補助所見。帯だけで同期失敗と認定しない。スプラッシュを取り逃がした場合は期限処理。診断はOfflineWifiの理由と経過msのみ。権限変更・画像保存なし。
+- 新環境の既存JDK17、Gradle 8.7、SDK35で `gradle --offline --max-workers=2 testDebugUnitTest assembleDebug` 成功。JUnit 130件（失敗・エラー・スキップ0）。合成画素、前後関係、手動変更、取消、期限、ON確認、再要求防止と既存試験を含む。aaptで別ID com.xiaqui.bubble.debug、min23/target35、armeabi-v7aを確認。apksigner v1/v2成功。初回と再ビルドのdebug証明書SHA-256は共通 `00d1ac8a3971249ea428ec50327c8b8b601013ece5e2fe508aea85f114752719`。後段でも照合する。
+- APK 77,447,292 bytes、SHA-256 `e6b7bbabb1ceb501e4e923231f3f2a87828560832d4c3fd830352f6213f5f40a`。クラウド作業領域で版・完全SHA別にコピー。終了後の永続取得経路は確認できず未保全。再生成は同じ環境で `source /workspace/android/activate.sh` 後、上記候補SHAから空きディレクトリへ `git worktree add --detach <dir> <SHA>`、その中で上記Gradleコマンドを実行。出力は `app/build/outputs/apk/debug/app-debug.apk`。同一debug鍵の証明書を照合する。再生成物のバイト一致は未保証。
+- 独立レビュー・実機検収待ち。Z3TCで更新チェック通過、本棚と同期失敗帯の時刻、復帰理由、新規DL、読書継続、元OFF、手動ON→OFF、共有停止、再生成、通常BookLive/Koboを検収。同期失敗と更新確認終了の同時性、実画素の誤判定率、OSイベントの遅延は未確認。保全経路確定とふわろんのPASS・継続指示まで24.2へ進まない。

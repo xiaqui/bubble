@@ -57,6 +57,19 @@ internal class CaptureFrames(
         }
     }
 
+    fun sampleShelf(consume: (ShelfFrame) -> Unit) {
+        if (pending != null || closed) return consume(ShelfFrame.UNKNOWN)
+        request { image ->
+            consume(runCatching {
+                val plane = checkNotNull(image).planes.single()
+                val bytes = plane.buffer
+                shelfFrame(image.width, image.height) { x, y ->
+                    rgbaAt(bytes, y * plane.rowStride + x * plane.pixelStride)
+                }
+            }.getOrDefault(ShelfFrame.UNKNOWN))
+        }
+    }
+
     fun close() {
         if (closed) return
         closed = true

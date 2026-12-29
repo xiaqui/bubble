@@ -97,15 +97,46 @@ class ProjectionService : Service() {
             scheduleMonitor(0)
         }
     }
+    private var offline: OfflineWifi? = null
+    private var shelf = ShelfEvidence()
+    private var samplingShelf = false
+    private var shelfPackage: String? = null
+
+    private fun observeShelf(front: Foreground?) {
+        val owner = offline?.takeIf { it.observing } ?: return
+        val source = frames ?: return
+        if (front == null || front.pkg != shelfPackage || foregroundTime < owner.launchTime) {
+            shelf = ShelfEvidence()
+            return
+        }
+        if (samplingShelf || busy || checking || activeTarget != null) return
+        samplingShelf = true
+        val stamp = foregroundTime
+        val evidence = shelf
+        worker.post {
+            source.sampleShelf { frame ->
+                main.post {
+                    samplingShelf = false
+                    if (!stopped && owner.observing && deviceReady() && evidence === shelf &&
+                        refreshForeground() == front && stamp == foregroundTime && activeTarget == null) {
+                        evidence.observe(frame)?.let { owner.check(it) }
+                    }
+                }
+            }
+        }
+    }
+
     private val monitor = object : Runnable {
         override fun run() {
             if (!checkSession()) return
             if (!deviceReady()) {
+                if (offline?.observing == true) shelf = ShelfEvidence()
                 leaveTarget("device_unavailable")
                 scheduleMonitor(LOCKED_POLL_MS)
                 return
             }
             val front = refreshForeground()
+            observeShelf(front)
             val reader = readerContinuity
             if (reader != null) {
                 monitorReader(reader, front)
@@ -130,7 +161,7 @@ class ProjectionService : Service() {
                     checkPage()
                 }
             }
-            scheduleMonitor(if (reader != null && activeTarget == null) PAUSE_POLL_MS else 275)
+            scheduleMonitor(if (reader != null && activeTarget == null && offline?.quickProbe != true) PAUSE_POLL_MS else 275)
         }
     }
 
@@ -212,6 +243,7 @@ class ProjectionService : Service() {
         }
         if (projection != null) return START_NOT_STICKY
 
+        offline = intent?.let { OfflineWifi.find(it.getLongExtra(OfflineWifi.EXTRA, 0)) }
         try {
             val confirmAction = intent?.hasExtra(READER_LAUNCH) == true &&
                 !intent.getBooleanExtra(DEMO, false) && !intent.getBooleanExtra(FIXED, false) &&
@@ -239,6 +271,7 @@ class ProjectionService : Service() {
                 }
                 bookTurn = reader.allowsPageTurn(Build.VERSION.SDK_INT) &&
                     intent.getBooleanExtra(BOOK_TURN, false)
+                if (offline != null && reader == ReaderApp.BOOKLIVE) shelfPackage = launch.packageName
                 configureReader(launch)
                 zoomMode.enable(readerPreferences.readingMode())
             }
@@ -1264,6 +1297,8 @@ class ProjectionService : Service() {
     private fun release() {
         if (stopped) return
         stopped = true
+        offline?.check("sharing_end")
+        offline = null
         if (runningReader === this) runningReader = null
         main.removeCallbacks(monitor)
         runCatching { detector?.cancel() }
