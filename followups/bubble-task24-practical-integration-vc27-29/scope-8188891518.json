@@ -1,0 +1,15 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "pr": 17,
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "owner_instruction_comment": 8188891518,
+  "owner_id": 211678437,
+  "fixed_task": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "current_head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "current_turn": "01a2c235-5823-701a-8db4-66434ed70496",
+  "current_stage": "24.2",
+  "decision": "24.2 0.4.11/code28 only; 24.3 deferred, no start; after review PASS formal C completion/A seat handoff. Artifact durability waiver maintained. No interruption of existing turn (already instructed to stop at 24.2).",
+  "model": "Astra High Fast",
+  "time": "2026-12-29T14:33:39.765Z"
+}
