@@ -1,0 +1,31 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "pr": 17,
+  "stage": "24.2",
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "review_request": 8189399751,
+  "head": "aadbe4d932a24080165f31abcda977ef4839607c",
+  "parent": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "fixed_task": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "task_blob": "9ee90abcd294c6e24981af7316085907d68c25b7",
+  "terminal_turn": "01a2c235-5823-701a-8db4-66434ed70496",
+  "continuation_receipt": "a78dad009a8ce084282133b05c253d90a139cf24",
+  "scope": "24.2 only; defer 24.3, artifact waiver retained",
+  "scope_record": "3e53d1fa47ef0a85f3a29d6615a10306d5461da6",
+  "time": "2026-12-29T14:53:33.979Z",
+  "review_claim": "2c41e658fad97703da2987ce4f5852217d0d66ca",
+  "review_comment": 8189486860,
+  "decision": "REVISE",
+  "p0": 0,
+  "p1": 0,
+  "p2": 2,
+  "p3": 0,
+  "findings": [
+    "standalone usage events must distinguish current activity from earlier same-package activity background; bounded overlap/watermark",
+    "runtime effective-enable guard and pause UI state after failure"
+  ],
+  "artifact_durable": false,
+  "artifact_waiver": 8188769047,
+  "scope_comment": 8188891518
+}
