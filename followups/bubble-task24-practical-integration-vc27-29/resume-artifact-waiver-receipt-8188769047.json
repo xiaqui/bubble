@@ -1,0 +1,16 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "pr": 17,
+  "stage": "24.2",
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "prior_head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "owner_approval": 8188769047,
+  "claim": "15ddc04507308e441c0e966b1a3af958b0d63e70",
+  "review_comment": 8188712514,
+  "turn_id": "01a2c235-5823-701a-8db4-66434ed70496",
+  "model": "Astra High Fast",
+  "status": "inProgress",
+  "prior_artifact_durable": false,
+  "time": "2026-12-29T14:30:15.995Z"
+}
