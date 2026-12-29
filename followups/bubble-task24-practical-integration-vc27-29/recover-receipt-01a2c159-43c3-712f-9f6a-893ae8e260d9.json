@@ -1,0 +1,13 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "pr": 17,
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "terminal_turn": "01a2c159-43c3-712f-9f6a-893ae8e260d9",
+  "claim": "57bfd7c5c88d081b55c03dff784ba462cca4f035",
+  "turn_id": "01a2c223-8e94-7325-b3f2-26350b0a4953",
+  "status": "inProgress",
+  "model": "Astra Medium Fast",
+  "time": "2026-12-29T14:11:46.157Z"
+}
