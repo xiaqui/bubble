@@ -35,7 +35,7 @@ internal class StatusDisplay(private val app: Context) : ComponentCallbacks {
     private var battery = -1
     private var charging = false
     private var rules = false
-    private var lastQuery = 0L
+    private val standalone = StandaloneForeground()
     private var pkg: String? = null
     private var layout: Layout? = null
     private data class Layout(val elements: Int, val corners: Int, val offsets: List<CornerOffset>,
@@ -135,27 +135,28 @@ internal class StatusDisplay(private val app: Context) : ComponentCallbacks {
         handler.removeCallbacks(poll)
         if (!rules || StatusRuntime.shared) {
             pkg = if (rules) StatusRuntime.foreground else null
-            lastQuery = 0
+            standalone.reset()
         } else {
-            if (!app.hasUsageAccess()) {
-                pkg = null
-                lastQuery = 0
-            } else {
+            val events = runCatching {
+                if (!app.hasUsageAccess()) return@runCatching null
                 val now = System.currentTimeMillis()
-                val since = if (lastQuery in 1..now) lastQuery - 1500 else now - 86_400_000
-                val events = runCatching {
-                    app.getSystemService(UsageStatsManager::class.java).queryEvents(since, now)
-                }.getOrNull()
+                app.getSystemService(UsageStatsManager::class.java)
+                    .queryEvents(standalone.beginQuery(now), now)
+            }.getOrNull()
+            if (events == null) {
+                standalone.reset()
+            } else {
                 val event = UsageEvents.Event()
-                if (events == null) pkg = null
-                while (events != null && events.getNextEvent(event)) {
+                while (events.getNextEvent(event)) {
                     when (event.eventType) {
-                        UsageEvents.Event.MOVE_TO_FOREGROUND -> pkg = event.packageName
-                        UsageEvents.Event.MOVE_TO_BACKGROUND -> if (event.packageName == pkg) pkg = null
+                        UsageEvents.Event.MOVE_TO_FOREGROUND ->
+                            standalone.foreground(event.packageName, event.className, event.timeStamp)
+                        UsageEvents.Event.MOVE_TO_BACKGROUND ->
+                            standalone.background(event.packageName, event.className, event.timeStamp)
                     }
                 }
-                lastQuery = if (events == null) 0 else now
             }
+            pkg = standalone.pkg
             handler.postDelayed(poll, 1000)
         }
         drawWindows()

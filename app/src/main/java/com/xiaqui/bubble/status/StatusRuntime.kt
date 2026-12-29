@@ -53,7 +53,7 @@ internal object StatusRuntime {
     }
 
     fun start(context: Context) {
-        if (display != null) return
+        if (display != null || !Settings(context).running()) return
         val app = context.applicationContext
         try {
             check(SystemSettings.canDrawOverlays(app))
@@ -67,6 +67,10 @@ internal object StatusRuntime {
     }
 
     fun open(app: Context, service: StatusService? = null) {
+        if (!Settings(app).running()) {
+            service?.stopSelf()
+            return
+        }
         host = service
         if (display != null) return
         val instance = StatusDisplay(app)
@@ -75,7 +79,7 @@ internal object StatusRuntime {
     }
 
     fun failed(context: Context) {
-        Settings(context).set("enabled", false)
+        Settings(context).setEnabled(false)
         stop(context)
         Toast.makeText(context, R.string.status_failed, Toast.LENGTH_LONG).show()
     }

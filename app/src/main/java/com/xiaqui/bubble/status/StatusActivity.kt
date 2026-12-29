@@ -15,8 +15,18 @@ class StatusActivity: Activity() {
     private lateinit var settings: Settings
     private lateinit var content: LinearLayout
     private var overlaySwitch: Switch?=null
+    private var pauseButton: Button? = null
     private val enabledListener=SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if(key=="enabled")overlaySwitch?.isChecked=settings.bool("enabled")
+        if (key == "enabled" || key == "paused") syncControls()
+    }
+
+    private fun syncControls() {
+        val mode = settings.mode()
+        overlaySwitch?.isChecked = mode.enabled
+        pauseButton?.apply {
+            isEnabled = mode.enabled
+            text = if (mode == StatusMode.PAUSED) "常時表示を再開" else "常時表示を一時休止"
+        }
     }
     override fun onCreate(state: Bundle?) { super.onCreate(state);settings=Settings(this) }
     override fun onResume() { super.onResume();StatusRuntime.restore(this);showSettings() }
@@ -76,27 +86,23 @@ class StatusActivity: Activity() {
             addView(content)
         })
         fun section(label: String) { content.addView(text(label,22f).apply { setTextColor(android.graphics.Color.BLACK) }) }
-        lateinit var pause: Button
-        fun pauseLabel() = if (settings.bool("paused")) "常時表示を再開" else "常時表示を一時休止"
         overlaySwitch=switchRow("常時表示",settings.bool("enabled"),heading=true) { enabled->
             if(enabled==settings.bool("enabled"))return@switchRow
             if(enabled && !SystemSettings.canDrawOverlays(this)) {
                 overlaySwitch?.isChecked=false
                 startActivity(Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
             } else {
-                settings.prefs.edit().putBoolean("enabled",enabled).remove("paused").apply()
-                pause.isEnabled = enabled
-                pause.text = pauseLabel()
+                settings.setEnabled(enabled)
                 if(enabled)StatusRuntime.start(this) else StatusRuntime.stop(this)
             }
         }
-        pause = button(pauseLabel()) {
-            val paused = !settings.bool("paused")
-            settings.set("paused", paused)
-            pause.text = pauseLabel()
-            if (paused) StatusRuntime.stop(this) else StatusRuntime.start(this)
+        pauseButton = button("常時表示を一時休止") {
+            val next = settings.mode().togglePause()
+            if (next == StatusMode.OFF) return@button
+            settings.set("paused", next == StatusMode.PAUSED)
+            if (next == StatusMode.PAUSED) StatusRuntime.stop(this) else StatusRuntime.start(this)
         }
-        pause.isEnabled = settings.bool("enabled")
+        syncControls()
         button(if(SystemSettings.canDrawOverlays(this))"重ねて表示：許可済み" else "重ねて表示：未許可") {
             startActivity(Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
         }

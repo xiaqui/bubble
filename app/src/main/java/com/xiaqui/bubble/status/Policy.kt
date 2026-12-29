@@ -47,3 +47,23 @@ object Policy {
     fun touchAlpha(count: Int) = (1.0 - Math.pow(0.21, 1.0 / count.coerceAtLeast(1))).toFloat()
     fun nextMinute(now: Long): Long=60_000L-((now%60_000L+60_000L)%60_000L)
 }
+
+internal enum class StatusMode {
+    OFF, RUNNING, PAUSED;
+
+    val enabled get() = this != OFF
+    val running get() = this == RUNNING
+    fun togglePause(): StatusMode = when (this) {
+        OFF -> OFF
+        RUNNING -> PAUSED
+        PAUSED -> RUNNING
+    }
+
+    companion object {
+        fun from(enabled: Boolean, paused: Boolean) = when {
+            !enabled -> OFF
+            paused -> PAUSED
+            else -> RUNNING
+        }
+    }
+}

@@ -4,7 +4,11 @@ import android.content.Context
 
 class Settings(context: Context) {
     val prefs=context.getSharedPreferences("bubble_status",Context.MODE_PRIVATE)
-    fun running() = bool("enabled") && !bool("paused")
+    internal fun mode() = StatusMode.from(bool("enabled"), bool("paused"))
+    fun running() = mode().running
+    fun setEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("enabled", enabled).remove("paused").apply()
+    }
     fun bool(key: String,default: Boolean=false)=prefs.getBoolean(key,default)
     fun number(key: String,default: Int)=prefs.getInt(key,default)
     fun offset(key: String,default: Int)=number(key,default).coerceIn(MIN_OFFSET_DP,MAX_OFFSET_DP)
