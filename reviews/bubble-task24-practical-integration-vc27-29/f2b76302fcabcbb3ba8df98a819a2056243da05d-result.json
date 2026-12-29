@@ -1,0 +1,22 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "stage": "24.1",
+  "head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "claim": "7d1606af2511c76b1bc68970736832feb7664790",
+  "request": 8188631515,
+  "review_comment": 8188712514,
+  "decision": "PRODUCT_PASS_ARTIFACT_HOLD",
+  "p0": 0,
+  "p1": 0,
+  "p2": 0,
+  "p3": 0,
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "artifact": {
+    "size": 77447292,
+    "sha256": "e6b7bbabb1ceb501e4e923231f3f2a87828560832d4c3fd830352f6213f5f40a",
+    "durable": false
+  },
+  "reviewer": "ふわろん",
+  "time": "2026-12-29T14:26:50.923Z"
+}
