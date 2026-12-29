@@ -43,7 +43,7 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
     }
 
     fun detect(
-        page: Bitmap, modelInitMs: Long, modeButton: Box?, inference: ((InferencePhase) -> Unit)? = null,
+        page: Bitmap, modelInitMs: Long, modeButton: Box?, status: StatusMask?, inference: ((InferencePhase) -> Unit)? = null,
         allowed: () -> Boolean
     ): Detection? {
         if (!allowed()) return null
@@ -84,7 +84,7 @@ internal class Detector(assets: AssetManager) : AutoCloseable {
                             inference?.invoke(InferencePhase.COMPLETE)
                             if (synchronized(this) { stopping } || !allowed()) return null
                             val logits = (result.get(0) as OnnxTensor).floatBuffer
-                            val bubbles = extractMasks(WIDTH, HEIGHT, mapping, modeButton) { x, y, channel ->
+                            val bubbles = extractMasks(WIDTH, HEIGHT, mapping, modeButton, status) { x, y, channel ->
                                 logits.get((y * WIDTH + x) * 3 + channel)
                             }
                             return Detection(bubbles, afterInference - start, start - begin,

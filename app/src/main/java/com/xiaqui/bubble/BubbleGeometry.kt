@@ -329,7 +329,7 @@ internal fun launcherBounds(area: Box, width: Int, height: Int, margin: Int, min
 
 internal class PageSignature private constructor(
     private val width: Int, private val height: Int, private val samples: IntArray,
-    val modeButton: Box?
+    val modeButton: Box?, val status: StatusMask?
 ) {
     internal var traceFrame: TraceFrame? = null
 
@@ -374,7 +374,7 @@ internal class PageSignature private constructor(
         var currentLit = 0
         var maxDifference = 0
         val differences = if (trace == null) null else mutableListOf<String>()
-        val masked = modeButton != null || current.modeButton != null
+        val masked = modeButton != null || current.modeButton != null || status?.active == true || current.status?.active == true
         val threshold = if (strict) 13 else 30
         for (index in samples.indices) {
             // Each signature omits its own button. Compare only positions visible in both frames.
@@ -418,13 +418,14 @@ internal class PageSignature private constructor(
                 .toInt().coerceIn(0, size - 1)
 
         fun sample(
-            width: Int, height: Int, modeButton: Box? = null, pixel: (Int, Int) -> Int
+            width: Int, height: Int, modeButton: Box? = null, status: StatusMask? = null,
+            pixel: (Int, Int) -> Int
         ): PageSignature =
             PageSignature(width, height, IntArray(COLUMNS * ROWS) { index ->
                 val x = coordinate(index % COLUMNS, width, COLUMNS, 2)
                 val y = coordinate(index / COLUMNS, height, ROWS, 8)
-                if (modeButton?.contains(x, y) == true) -1 else luma(pixel(x, y))
-            }, modeButton)
+                if (modeButton?.contains(x, y) == true || status?.covers(x, y) == true) -1 else luma(pixel(x, y))
+            }, modeButton, status)
     }
 }
 

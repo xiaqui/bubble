@@ -10,8 +10,8 @@ import android.os.Handler
 internal class CaptureFrames(
     private val handler: Handler,
     private val display: VirtualDisplay,
-    private val width: Int,
-    private val height: Int
+    private var width: Int,
+    private var height: Int
 ) {
     private var reader: ImageReader? = null
     private var timeout: Runnable? = null
@@ -57,14 +57,23 @@ internal class CaptureFrames(
         }
     }
 
-    fun sampleShelf(consume: (ShelfFrame) -> Unit) {
+    // Keep the consent and its one virtual display. No old reader survives a resize.
+    fun resize(screen: Screen) {
+        check(!closed)
+        interrupt()
+        display.resize(screen.width, screen.height, screen.dpi)
+        width = screen.width
+        height = screen.height
+    }
+
+    fun sampleShelf(mask: StatusMask?, consume: (ShelfFrame) -> Unit) {
         if (pending != null || closed) return consume(ShelfFrame.UNKNOWN)
         request { image ->
             consume(runCatching {
                 val plane = checkNotNull(image).planes.single()
                 val bytes = plane.buffer
                 shelfFrame(image.width, image.height) { x, y ->
-                    rgbaAt(bytes, y * plane.rowStride + x * plane.pixelStride)
+                    if (mask?.covers(x, y) == true) -1 else rgbaAt(bytes, y * plane.rowStride + x * plane.pixelStride)
                 }
             }.getOrDefault(ShelfFrame.UNKNOWN))
         }
@@ -95,7 +104,7 @@ internal class CaptureFrames(
     }
 }
 
-internal fun Image.toBitmap(modeButton: Box?): Bitmap {
+internal fun Image.toBitmap(modeButton: Box?, status: StatusMask?): Bitmap {
     val plane = planes.single()
     val bytes = plane.buffer
     val row = IntArray(width)
@@ -106,15 +115,16 @@ internal fun Image.toBitmap(modeButton: Box?): Bitmap {
         if (modeButton != null && y in modeButton.top until modeButton.bottom) {
             row.fill(0xffffffff.toInt(), modeButton.left, modeButton.right)
         }
+        status?.erase(y, row)
         bitmap.setPixels(row, 0, width, 0, y, width, 1)
     }
     return bitmap
 }
 
-internal fun Image.signature(modeButton: Box?): PageSignature {
+internal fun Image.signature(modeButton: Box?, status: StatusMask?): PageSignature {
     val plane = planes.single()
     val bytes = plane.buffer
-    return PageSignature.sample(width, height, modeButton) { x, y ->
+    return PageSignature.sample(width, height, modeButton, status) { x, y ->
         rgbaAt(bytes, y * plane.rowStride + x * plane.pixelStride)
     }
 }

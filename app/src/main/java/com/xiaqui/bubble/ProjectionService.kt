@@ -9,11 +9,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
-import android.content.BroadcastReceiver
+import com.xiaqui.bubble.status.StatusRuntime
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
@@ -87,16 +86,72 @@ class ProjectionService : Service() {
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
-            if (width != screen.width || height != screen.height) stopSession(R.string.restart_rotation)
+            if (stopped || !::screen.isInitialized) return
+            capturedSize = width to height
+            reconcileDisplay()
         }
     }
-    private val displayEvents = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            displayAsleep = intent.action == Intent.ACTION_SCREEN_OFF
-            if (displayAsleep) leaveTarget("screen_off")
+
+    private val geometry = DisplayGeometry()
+    private var capturedSize: Pair<Int, Int>? = null
+    private var waitingForSize = false
+    private val checkContentSize = Runnable {
+        if (!stopped && waitingForSize) {
+            if (capturedSize == readScreen().let { it.width to it.height }) reconcileDisplay()
+            else endForResize()
+        }
+    }
+
+    private fun endForResize() {
+        readerPreferences.edit().putBoolean(SHARING_ENDED, true).apply()
+        stopSession(R.string.projection_ended)
+    }
+
+    // Configuration and capture callbacks can arrive in either order. Never use a
+    // differently sized projection as if its coordinates matched the whole display.
+    private fun reconcileDisplay() {
+        if (stopped || !::screen.isInitialized) return
+        val next = readScreen()
+        val mismatch = capturedSize?.let { it.first != next.width || it.second != next.height } == true
+        if (mismatch && !waitingForSize) {
+            waitingForSize = true
+            invalidateLayout("capture_size")
+            main.postDelayed(checkContentSize, 1500)
+        } else if (!mismatch && waitingForSize) {
+            waitingForSize = false
+            main.removeCallbacks(checkContentSize)
             scheduleMonitor(0)
         }
+        if (next == screen) return
+        val source = frames ?: return
+        invalidateLayout("rotation")
+        if (stopped) return
+        screen = next
+        area = usableArea(next)
+        val token = geometry.begin()
+        worker.post {
+            val resized = runCatching { source.resize(next) }.isSuccess
+            main.post {
+                if (!stopped && geometry.complete(token)) {
+                    if (resized) scheduleMonitor(0) else endForResize()
+                }
+            }
+        }
     }
+
+    private fun invalidateLayout(reason: String) {
+        if (stopped) return
+        if (reason != "status_layout" || !deviceReady() ||
+            activeTarget != null && !stillAtTarget(refreshForeground())) readerContinuity?.pause()
+        shelf = ShelfEvidence()
+        targetVisible = false
+        resetTarget(reason)
+        scheduleMonitor(0)
+    }
+
+    private fun statusMask(): StatusMask? =
+        StatusRuntime.masks?.takeIf { it.isNotEmpty() }?.let { StatusMask(screen.width, screen.height, it) }
+
     private var offline: OfflineWifi? = null
     private var shelf = ShelfEvidence()
     private var samplingShelf = false
@@ -113,8 +168,9 @@ class ProjectionService : Service() {
         samplingShelf = true
         val stamp = foregroundTime
         val evidence = shelf
+        val mask = statusMask()
         worker.post {
-            source.sampleShelf { frame ->
+            source.sampleShelf(mask) { frame ->
                 main.post {
                     samplingShelf = false
                     if (!stopped && owner.observing && deviceReady() && evidence === shelf &&
@@ -136,6 +192,7 @@ class ProjectionService : Service() {
                 return
             }
             val front = refreshForeground()
+            StatusRuntime.publish(this@ProjectionService, front?.pkg)
             observeShelf(front)
             val reader = readerContinuity
             if (reader != null) {
@@ -217,12 +274,11 @@ class ProjectionService : Service() {
         windows = BubbleWindows(this, manager)
         workerThread.start()
         worker = Handler(workerThread.looper)
-        val events = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_USER_PRESENT)
+        ScreenWatch.add(this, this) { on ->
+            displayAsleep = !on
+            if (!on) leaveTarget("screen_off")
+            scheduleMonitor(0)
         }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(displayEvents, events, RECEIVER_NOT_EXPORTED)
-        else registerReceiver(displayEvents, events)
         receiverRegistered = true
     }
 
@@ -296,6 +352,7 @@ class ProjectionService : Service() {
             runningReader = if (readerContinuity != null) this else null
             until = SystemClock.elapsedRealtime() + 60_000
             eventStart = System.currentTimeMillis() - 5_000
+            StatusRuntime.attachReader(this) { invalidateLayout("status_layout") }
             main.post(monitor)
         } catch (_: RuntimeException) {
             stopSession(R.string.capture_failed)
@@ -305,7 +362,7 @@ class ProjectionService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::screen.isInitialized && screen != readScreen()) stopSession(R.string.restart_rotation)
+        reconcileDisplay()
     }
 
     override fun onDestroy() {
@@ -425,25 +482,29 @@ class ProjectionService : Service() {
         }
         if (!deviceReady()) confirmationUntil = 0L
         if (activeTarget != null || confirmationOffer != null) {
-            activeTarget = null
-            confirmationOffer = null
             reader.pause()
-            windowGeneration++
-            if (zoomMode.active) zoomMode.refresh()
-            busy = false
-            checking = false
-            confirmedReader = null
-            pageFollow.reset()
-            recovery.reset()
-            indicateRecognition { reset() }
-            waitingMessage = null
-            bubbleVisible = false
-            modeContentAvoid = null
-            window { windows.clear() }
-            log("reader_pause") { "reason=$reason" }
-            recycleReading(reason)
-            interruptWork()
+            resetTarget(reason)
         }
+    }
+
+    private fun resetTarget(reason: String) {
+        activeTarget = null
+        confirmationOffer = null
+        windowGeneration++
+        if (zoomMode.active) zoomMode.refresh()
+        busy = false
+        checking = false
+        confirmedReader = null
+        pageFollow.reset()
+        recovery.reset()
+        indicateRecognition { reset() }
+        waitingMessage = null
+        bubbleVisible = false
+        modeContentAvoid = null
+        window { windows.clear() }
+        log("reader_pause") { "reason=$reason" }
+        recycleReading(reason)
+        interruptWork()
     }
 
     private fun interruptWork() {
@@ -459,10 +520,10 @@ class ProjectionService : Service() {
             return false
         }
         if (::screen.isInitialized && screen != readScreen()) {
-            stopSession(R.string.restart_rotation)
+            reconcileDisplay()
             return false
         }
-        return true
+        return !geometry.resizing && !waitingForSize && (projection == null || StatusRuntime.masks != null)
     }
 
     private fun showLauncher(message: Int? = null, pollDelayMs: Long = PAGE_POLL_MS) {
@@ -651,6 +712,7 @@ class ProjectionService : Service() {
         }
         val placement = if (modeToken != null) windows.modeLauncherPlacement() else null
         val modeButton = placement?.bounds
+        val mask = statusMask()
         recorded?.event("frame_mask", "button=$modeButton revision=${placement?.revision}")
         if (modeToken != null && (modeButton == null ||
                 modeButton.intersect(Box(0, 0, screen.width, screen.height)) != modeButton)) {
@@ -669,12 +731,12 @@ class ProjectionService : Service() {
                 val arrived = SystemClock.elapsedRealtime()
                 val signature = runCatching {
                     if (accepts(generation, modeToken) &&
-                        canReadFrame(target, stamp, generation, modeToken)) image?.signature(modeButton) else null
+                        canReadFrame(target, stamp, generation, modeToken)) image?.signature(modeButton, mask) else null
                 }.getOrNull()
                 val shot = runCatching {
                     if (captureStarted != null && image != null && signature != null && !signature.isBlack &&
                         canReadFrame(target, stamp, generation, modeToken)) {
-                        val bitmap = image.toBitmap(modeButton)
+                        val bitmap = image.toBitmap(modeButton, mask)
                         Shot(bitmap, signature, arrived - captureStarted, SystemClock.elapsedRealtime() - arrived)
                     } else null
                 }.getOrNull()
@@ -774,7 +836,7 @@ class ProjectionService : Service() {
                 }
                 active.detect(shot.bitmap,
                     if (existing == null) SystemClock.elapsedRealtime() - initStart else 0,
-                    shot.signature.modeButton, inferenceTrace) {
+                    shot.signature.modeButton, shot.signature.status, inferenceTrace) {
                     canReadFrame(target, requestStamp, generation, modeToken)
                 }
             }
@@ -801,7 +863,7 @@ class ProjectionService : Service() {
 
         val orderStarted = SystemClock.elapsedRealtime()
         val sorted = panelReadingOrder(result.bubbles, shot.bitmap.width, shot.bitmap.height,
-            shot.signature.modeButton, shot.bitmap::getPixel)
+            shot.signature.modeButton, shot.signature.status, shot.bitmap::getPixel)
         val verifyStarted = SystemClock.elapsedRealtime()
         val orderMs = verifyStarted - orderStarted
         main.post {
@@ -874,7 +936,8 @@ class ProjectionService : Service() {
                     }
                 }, 250)
             }
-            main.postDelayed({ showLauncher() }, 2500)
+            val revision = windowGeneration
+            main.postDelayed({ if (accepts(revision, modeToken)) showLauncher() }, 2500)
         } else {
             if (modeToken != null && !zoomMode.accepts(modeToken)) {
                 shot.bitmap.recycle()
@@ -1308,7 +1371,9 @@ class ProjectionService : Service() {
         recycleReading("session_end")
         log("session_end") { "" }
         trace?.close()
-        if (receiverRegistered) unregisterReceiver(displayEvents)
+        main.removeCallbacks(checkContentSize)
+        StatusRuntime.detachReader(this)
+        if (receiverRegistered) ScreenWatch.remove(this, this)
         val active = projection
         projection = null
         active?.unregisterCallback(projectionCallback)
@@ -1363,7 +1428,6 @@ class ProjectionService : Service() {
     }
 
     private data class Foreground(val pkg: String, val activity: String?)
-    private data class Screen(val width: Int, val height: Int, val dpi: Int, val rotation: Int)
     private data class Shot(
         val bitmap: Bitmap, val signature: PageSignature, val captureMs: Long, val convertMs: Long
     )

@@ -11,23 +11,26 @@ internal fun extractMasks(
     height: Int,
     mapping: Letterbox,
     modeButton: Box? = null,
+    status: StatusMask? = null,
     logit: (x: Int, y: Int, channel: Int) -> Float
 ): List<Bubble> {
     val step = 2
     val columns = (width + step - 1) / step
     val rows = (height + step - 1) / step
-    val excluded = modeButton?.let(mapping::modelBounds)
-    fun isCovered(x: Int, y: Int): Boolean = excluded != null &&
-        x < excluded.right && x + step > excluded.left && y < excluded.bottom && y + step > excluded.top
-
-    val labels = IntArray(columns * rows) { index ->
+    val blockers = status?.boxes.orEmpty() + listOfNotNull(modeButton)
+    // Mark once per covered cell, without scanning every window at every pixel.
+    val labels = IntArray(columns * rows)
+    for (box in blockers) {
+        val rect = mapping.modelBounds(box).intersect(Box(0, 0, width, height)) ?: continue
+        for (y in rect.top / step..(rect.bottom - 1) / step) {
+            labels.fill(EXCLUDED, y * columns + rect.left / step, y * columns + (rect.right - 1) / step + 1)
+        }
+    }
+    for (index in labels.indices) {
+        if (labels[index] == EXCLUDED) continue
         val x = index % columns * step
         val y = index / columns * step
-        when {
-            isCovered(x, y) -> EXCLUDED
-            mapping.content.contains(x, y) && logit(x, y, 0) >= 0f -> UNVISITED
-            else -> BACKGROUND
-        }
+        if (mapping.content.contains(x, y) && logit(x, y, 0) >= 0f) labels[index] = UNVISITED
     }
     val queue = IntArray(labels.size)
     val detections = mutableListOf<DetectedComponent>()
@@ -88,10 +91,14 @@ internal fun extractMasks(
                 val first = x++
                 while (x < cells.right && display.contains(x, y)) x++
                 val source = mapping.source(Box(first * step, y * step, x * step, (y + 1) * step)) ?: continue
-                // Keep the real button rectangle excluded after inverse scaling and rounding too.
-                if (modeButton != null && source.intersect(modeButton) != null)
-                    strips.addAll(excluding(source, modeButton))
-                else strips.add(source)
+                // Inverse rounding can reach a window even from a neighboring cell.
+                if (blockers.none { it.left < source.right && it.right > source.left &&
+                        it.top < source.bottom && it.bottom > source.top }) strips.add(source)
+                else {
+                    var parts = listOf(source)
+                    for (box in blockers) parts = parts.flatMap { excluding(it, box) }
+                    strips.addAll(parts)
+                }
             }
         }
         Bubble(candidate.bounds, strips)

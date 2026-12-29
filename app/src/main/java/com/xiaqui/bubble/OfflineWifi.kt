@@ -96,6 +96,14 @@ internal class OfflineWifi private constructor(
         fun active() = current != null
         fun find(id: Long) = current?.takeIf { it.id == id }
 
+        // Lint checks the manifest even for this Android 6-only call. API 23 has
+        // no POST_NOTIFICATIONS permission. Never post on another platform.
+        @android.annotation.SuppressLint("NotificationPermission")
+        private fun postLegacyNotice(app: Context, notice: Notification) {
+            check(Build.VERSION.SDK_INT == Build.VERSION_CODES.M)
+            app.getSystemService(NotificationManager::class.java).notify(NOTICE, notice)
+        }
+
         fun disable(app: Context, wifi: WifiManager): OfflineWifi? {
             if (Build.VERSION.SDK_INT != OFFLINE_BOOKLIVE_API || active()) return null
             val owner = OfflineWifi(app, wifi, ++sequence)
@@ -109,7 +117,7 @@ internal class OfflineWifi private constructor(
                     .setContentText(app.getString(R.string.offline_settings))
                     .setContentIntent(settings).setAutoCancel(true).build()
                 check(marker(app).edit().putBoolean("pending", true).commit())
-                app.getSystemService(NotificationManager::class.java).notify(NOTICE, notice)
+                postLegacyNotice(app, notice)
                 if (owner.state() == Radio.ON && wifi.setWifiEnabled(false)) {
                     current = owner
                     owner.handler.postDelayed(owner.poll, 400)
