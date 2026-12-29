@@ -380,3 +380,35 @@ Kotlin/JUnit 124件成功。Bitmap寸法判定の境界を追加し、独立再�
 Manifestを構造比較し、追加属性の対象が専用Activity一つだけであることと、従来のタスク分離・サービス設定を確認した。Kotlin/JUnit 124件成功。独立レビューで追加指摘なし。
 
 Z3TCは既存のBookLiveショートカットから共有・Wi-Fi OFF・BookLive起動を行い、アプリ履歴にBookLiveが残り、オフライン起動専用画面だけが表示されないことを確認する。履歴からBookLiveに戻ったあと吹き出し拡大が続くこと、通常BubbleとKobo、取消・失敗後の再起動も確認する。履歴の表示と端末上の共有継続は未検証。
+
+## 24.1 — 0.4.10 / code 27 Wi-Fi復帰候補
+
+[Draft PR #17](https://github.com/xiaqui/bubble/pull/17) の `work/bubble-practical-integration`。発注 `bubble-task24-practical-integration-vc27-29`、代替実タスク `6b338b90-d984-83ee-b68a-6750a12c00fc`。main `330453c18fa86b7ce7d8cf466529fbc50cbe1fb9`、固定TASK親 `22f3c002f30a6f337cb1114ad1d2e4d2df5730d8`、blob `9ee90abcd294c6e24981af7316085907d68c25b7`。候補headはこの節を追加したcommit（`git log -1 --format=%H --diff-filter=A -- RELEASE.md`、完全SHAはPR Conversationにも記録）。全公開タグのGradle版を照合。最大はv0.4.9/code26で、v0.5.0/1は22/23、候補3タグなし。
+
+- API23の専用入口で実ONと無効化要求の受理を確認した世代だけが対象。OFF確認後、通常画面の根拠、取消、起動失敗、共有終了または約20秒の期限でONを一度だけ要求し、最大8秒実ONを確認。手動変更の検知、長時間の中断、状態不明は自動操作終了。OFF要求前に設定通知と未確認フラグを用意し、再生成時に操作権や同意を再構成せず次回入口で案内する。強制停止中やOS通知の抑止中の自動復帰は保証しない。
+- API23 UsageEventsでは同期失敗トーストの本文を取得できない。固有の本棚Activity名も未確認。起動対象の前面イベントを撮像前後で照合し、既存共有から40×60点を直接標本化。白地の中央オレンジ、続く複数領域に明暗差のある通常画面2回を条件とし、下部オレンジ帯は補助所見。帯だけで同期失敗と認定しない。スプラッシュを取り逃がした場合は期限処理。診断はOfflineWifiの理由と経過msのみ。権限変更・画像保存なし。
+- 新環境の既存JDK17、Gradle 8.7、SDK35で `gradle --offline --max-workers=2 testDebugUnitTest assembleDebug` 成功。JUnit 130件（失敗・エラー・スキップ0）。合成画素、前後関係、手動変更、取消、期限、ON確認、再要求防止と既存試験を含む。aaptで別ID com.xiaqui.bubble.debug、min23/target35、armeabi-v7aを確認。apksigner v1/v2成功。初回と再ビルドのdebug証明書SHA-256は共通 `00d1ac8a3971249ea428ec50327c8b8b601013ece5e2fe508aea85f114752719`。後段でも照合する。
+- APK 77,447,292 bytes、SHA-256 `e6b7bbabb1ceb501e4e923231f3f2a87828560832d4c3fd830352f6213f5f40a`。クラウド作業領域で版・完全SHA別にコピー。終了後の永続取得経路は確認できず未保全。再生成は同じ環境で `source /workspace/android/activate.sh` 後、上記候補SHAから空きディレクトリへ `git worktree add --detach <dir> <SHA>`、その中で上記Gradleコマンドを実行。出力は `app/build/outputs/apk/debug/app-debug.apk`。同一debug鍵の証明書を照合する。再生成物のバイト一致は未保証。
+- 独立レビュー・実機検収待ち。Z3TCで更新チェック通過、本棚と同期失敗帯の時刻、復帰理由、新規DL、読書継続、元OFF、手動ON→OFF、共有停止、再生成、通常BookLive/Koboを検収。同期失敗と更新確認終了の同時性、実画素の誤判定率、OSイベントの遅延は未確認。保全経路確定とふわろんのPASS・継続指示まで24.2へ進まない。
+
+## 24.2 — 0.4.11 / code 28 常時表示の統合
+
+[Draft PR #17](https://github.com/xiaqui/bubble/pull/17)、`work/bubble-practical-integration`、発注 `bubble-task24-practical-integration-vc27-29`、実task `6b338b90-d984-83ee-b68a-6750a12c00fc`。固定TASK `22f3c002f30a6f337cb1114ad1d2e4d2df5730d8` / blob `9ee90abcd294c6e24981af7316085907d68c25b7`。基点main `330453c18fa86b7ce7d8cf466529fbc50cbe1fb9`。継続claim `15ddc04507308e441c0e966b1a3af958b0d63e70`。
+
+- 親は24.1 `f2b76302fcabcbb3ba8df98a819a2056243da05d`。[ふわろん独立PASS](https://github.com/xiaqui/bubble/pull/17#issuecomment-8188712514) 後、[社長承認](https://github.com/xiaqui/bubble/pull/17#issuecomment-8188769047)でAPKの永続保全を後回しにした。0.4.10の完全SHA付き個別コピーを維持し、旧buildディレクトリも作業領域に退避。77,447,292 bytes、SHA-256 `e6b7bbabb1ceb501e4e923231f3f2a87828560832d4c3fd830352f6213f5f40a`。Webビュー・Save asで取得できず永続未保全。
+- 移植元は [xiaqui/overlay main](https://github.com/xiaqui/overlay/tree/7a5eac307b2c77b16b11854ee97db7614b1f13ff) の `7a5eac307b2c77b16b11854ee97db7614b1f13ff` に固定。AGENTS・README・TASK・進捗と実装を確認。TASK冒頭の正式v1.0.0（tag対象2127b681、検収APK元9418f6c4）を採用判断の根拠とした。BatteryGeometry、OverlayViews、BarObservation、Policy、Settings、設定画面と試験を抽出・調整。時計左右・サイズ/位置、電池3方向・サイズ/比率/位置・充電、白/灰色、全画面判定、上下角丸・半径、アプリ別の表示3状態と角丸5状態、白黒確認を移植。Navbar・バー着色・Recents・保留の角丸6択・旧設定移行なし。別アプリの設定取得や変更なし。
+- 常時表示は初期OFF。読書と別の開始・一時休止・終了で、単独時に撮像・ONNX・共有同意なし。消灯監視を共用し、読書時のアプリ別例外は既存の前面情報を利用。単独時のUsageEvents照会は例外設定があるときのみ。消灯時は表示窓・タイマー・電池受信を停止。API23〜33は同一プロセスの前景サービス。34以上は新規権限なしでプロセス内の表示のみとし、プロセス終了後は開始画面で復帰。API26以上は2038、31以上は窓の合成不透明度を制限。全窓タッチ透過。設定一覧用のLAUNCHER/HOME照会を追加。
+- 各窓の実測矩形を画面内にクリップし、撮像ごとの表示切替なしで署名・安定判定・本棚サンプル・検出入力/出力・読み順・拡大から除外。位置未確定中は採用せず、配置変更と回転で世代を進めて取得・推論を中断、旧選択・座標・画像を破棄する。仮想ディスプレイは既存の1個をresizeし、新しい寸法で次のImageReaderを作る。共有終了・寸法不整合継続・resize失敗は読書側のみ再同意を案内する。
+- JDK17 / Gradle8.7 / SDK35。ローカル `gradle --offline --max-workers=2 testDebugUnitTest assembleDebug lintDebug` 成功、JUnit 148件（失敗・エラー・スキップ0）。追加18件で時計・電池の例外、角丸5状態、電池形状、合成不透明度、前面監視の引継ぎ、移動・画面外・矩形間の隙間、保護画面、モデル座標と拡大マスク、連続回転の完了順を検査。初回のクラス名衝突を解消。lintは0 errors / 21 warnings（物理左右の指定、View描画時確保、静的Context参照等）。24.1の通知に対するNotificationPermissionの誤検知はAPI23を再確認する通知専用関数内だけで抑制した。Manifestの要求権限は前版と同一。
+- 候補headは本節を追加したcommit（`git log -1 --format=%H --diff-filter=A -- app/src/main/java/com/xiaqui/bubble/status/StatusDisplay.kt`、完全SHAはPR Conversationにも記載）。開発APK `com.xiaqui.bubble.debug`、min23/target35、armeabi-v7a同梱、77,488,192 bytes、SHA-256 `17e01237dec246217c8f6eab561c7cb822113cd224906844eef290f26112d4d9`。v1/v2成功、証明書SHA-256 `00d1ac8a3971249ea428ec50327c8b8b601013ece5e2fe508aea85f114752719` は24.1と一致。取得は同一実taskの `/workspace/Bubble-0.4.11-code28-<完全SHA>-debug.apk`。ローカル保存のみ、永続取得未保全。再生成は同じ環境で `source /workspace/android/activate.sh` 後、`git worktree add --detach <空きdir> <完全SHA>`、その中で上記Gradleコマンドを実行。出力 `app/build/outputs/apk/debug/app-debug.apk` をapksignerで再照合する。再生成時のバイト一致は保証しない。
+- 未確認はZ3TC実機で旧Overlayを手動停止後の表示・タッチ透過・バー判定と例外、消灯復帰、常時表示単独時の負荷、BookLive/KoboとXIZEN縦横往復、時計更新時の画像混入・誤候補、共有終了時の表示継続、24.1 Wi-Fi復帰、BIG通常操作。独立レビュー待ち。[追加指示](https://github.com/xiaqui/bubble/pull/17#issuecomment-8188891518)により24.3は保留、未着手。
+
+### 24.2 独立レビュー差戻し修正（0.4.11 / code 28 据置）
+
+[初回依頼](https://github.com/xiaqui/bubble/pull/17#issuecomment-8189399751) の親候補 `aadbe4d932a24080165f31abcda977ef4839607c` に対する[独立レビュー](https://github.com/xiaqui/bubble/pull/17#issuecomment-8189486860) はREVISE、P2 2件・P0/P1/P3 0件。claim `2c41e658fad97703da2987ce4f5852217d0d66ca`、result `f098c54e151a34a2effb684f964ae6eb6ed4a001`。同一発注・同一実taskで次の2件のみ修正。
+
+- 常時表示単独の前面判定はpackage・Activity名と採用時刻を保持し、旧ActivityのBACKGROUNDや古いイベントを無視。現前面の終了後も時刻を保持し、権限喪失・照会不能・時刻逆行・読書側への切替時に履歴を破棄。従来の1秒間隔、1.5秒の重複範囲を維持。
+- 有効・休止設定からスイッチと休止ボタンの有効状態・文言を同期。失敗時はOFFと休止解除を一括保存。OFF中の休止操作を無効にし、start/open両方で実効ONを確認。読書処理・権限・版は変更なし。
+- 既存環境で `gradle --offline --max-workers=2 testDebugUnitTest assembleDebug lintDebug` 成功。JUnit 155件（失敗・エラー・スキップ0）。追加7件は同一・別package切替、重複・時刻順序、権限喪失相当のリセット、OFF・失敗・休止再開の状態判定。lint 0 errors / 21 warnings。aaptで旧候補と要求権限一致、com.xiaqui.bubble.debug、min23/target35、armeabi-v7aを確認。
+- 修正headは `git log -1 --format=%H --diff-filter=A -- app/src/main/java/com/xiaqui/bubble/status/StandaloneForeground.kt` で特定（完全SHAは再レビュー依頼にも記録）。同一環境の `/workspace/Bubble-0.4.11-code28-<修正完全SHA>-debug.apk`、77,328,705 bytes、SHA-256 `bb95432883225bce5d1b0eaccb51a299364b4064db5c24a5c65a6cdc1de7e0fd`。既存0.4.10・初回0.4.11の完全SHA別コピーと旧buildを保持。3本ともv1/v2検証成功、debug証明書SHA-256 `00d1ac8a3971249ea428ec50327c8b8b601013ece5e2fe508aea85f114752719` 一致。#8188769047に従い現物の永続保全は延期、未保全。再生成は `source /workspace/android/activate.sh`、`git worktree add --detach <空きdir> <修正完全SHA>`、その中で上記Gradleコマンドを実行し `app/build/outputs/apk/debug/app-debug.apk` の署名を照合。バイト一致は未保証。
+- 実機のUsageEvents配送順・使用状況アクセス取消、描画失敗時のUI・再開、API34以上の窓起動と前記Z3TC/BIG検収は未確認。ふわろん本人の再レビュー待ち。24.3保留。

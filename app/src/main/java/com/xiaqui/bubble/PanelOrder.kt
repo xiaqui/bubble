@@ -2,7 +2,7 @@ package com.xiaqui.bubble
 
 /** Finds continuous light gutters in a small sample of the original page. */
 internal fun panelReadingOrder(
-    bubbles: List<Bubble>, width: Int, height: Int, modeButton: Box? = null, pixel: (Int, Int) -> Int
+    bubbles: List<Bubble>, width: Int, height: Int, modeButton: Box? = null, status: StatusMask? = null, pixel: (Int, Int) -> Int
 ): List<Bubble> {
     if (bubbles.size < 2) return bubbles
     val columns = minOf(width, 144)
@@ -12,7 +12,7 @@ internal fun panelReadingOrder(
     for (index in light.indices) {
         val x = (index % columns * width + width / 2) / columns
         val y = (index / columns * height + height / 2) / rows
-        known[index] = modeButton?.contains(x, y) != true
+        known[index] = modeButton?.contains(x, y) != true && status?.covers(x, y) != true
         light[index] = known[index] && luma(pixel(x, y)) >= 237
     }
 

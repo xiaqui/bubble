@@ -24,6 +24,7 @@ import android.widget.Toast
 
 /** An explicit, fixed BookLive destination. The incoming Intent supplies no settings or target. */
 class OfflineBookLiveActivity : Activity() {
+    private var owner: OfflineWifi? = null
     private val attempt = OfflineBookLiveAttempt(Build.VERSION.SDK_INT)
     private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
@@ -33,10 +34,12 @@ class OfflineBookLiveActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OfflineWifi.remindIfInterrupted(applicationContext)
         if (Build.VERSION.SDK_INT != OFFLINE_BOOKLIVE_API) {
             finishWith(R.string.offline_unsupported)
             return
         }
+        if (OfflineWifi.active()) return finishWith(R.string.offline_busy)
         if (savedInstanceState != null) {
             finishWith(R.string.offline_cancelled,
                 wifiMayBeOff = savedInstanceState.getBoolean(WIFI_DISABLE_REQUESTED))
@@ -117,6 +120,7 @@ class OfflineBookLiveActivity : Activity() {
     }
 
     override fun onDestroy() {
+        owner?.check("cancel")
         clearAttempt()
         super.onDestroy()
     }
@@ -138,7 +142,10 @@ class OfflineBookLiveActivity : Activity() {
                 WifiManager.WIFI_STATE_ENABLING, WifiManager.WIFI_STATE_DISABLING -> WifiPower.CHANGING
                 else -> WifiPower.UNAVAILABLE
             }
-        }, requestDisable = { deviceReady() && wifi?.setWifiEnabled(false) == true })
+        }, requestDisable = {
+            if (deviceReady() && wifi != null) owner = OfflineWifi.disable(applicationContext, wifi)
+            owner != null
+        })
         when (step) {
             OfflineLaunchStep.WAIT -> main.postDelayed(poll, 150)
             OfflineLaunchStep.READY -> launchBookLive(grant, launch)
@@ -148,7 +155,9 @@ class OfflineBookLiveActivity : Activity() {
     }
 
     private fun launchBookLive(grant: Intent, launch: Intent) {
-        if (!deviceReady()) return finishWith(R.string.offline_cancelled)
+        if (!deviceReady() || owner?.observing == false) return finishWith(R.string.offline_cancelled)
+        owner?.check()
+        if (owner?.observing == false) return finishWith(R.string.offline_cancelled)
         clearAttempt()
         val preferences = getSharedPreferences("reading_settings", MODE_PRIVATE)
         val zoom = ZoomLevels.index(runCatching { preferences.getInt(ZOOM_LEVEL, ZoomLevels.DEFAULT_INDEX) }
@@ -160,17 +169,21 @@ class OfflineBookLiveActivity : Activity() {
             .putExtra(ProjectionService.READER_APP, ReaderApp.BOOKLIVE.preference)
             .putExtra(ProjectionService.ZOOM_LEVEL, zoom)
             .putExtra(ProjectionService.SHOW_CONTROLS, showControls)
+        owner?.let { service.putExtra(OfflineWifi.EXTRA, it.id) }
         try {
             check(startProjectionSession(service))
             startActivity(launch)
+            owner = null
             finish()
         } catch (_: RuntimeException) {
-            stopService(service)
+            owner?.check("launch_failed")
+            runCatching { stopService(service) }
             finishWith(R.string.offline_launch_failed, wifiMayBeOff = false)
         }
     }
 
     private fun finishWith(message: Int, wifiMayBeOff: Boolean = attempt.disableRequested) {
+        owner?.check("cancel")
         clearAttempt()
         val text = getString(message)
         Toast.makeText(this, if (wifiMayBeOff) "$text\n${getString(R.string.offline_restore_wifi)}"

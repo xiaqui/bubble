@@ -69,6 +69,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OfflineWifi.remindIfInterrupted(applicationContext)
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(36), dp(20), dp(20))
@@ -87,6 +88,12 @@ class MainActivity : Activity() {
             setText(R.string.intro)
             setPadding(0, dp(12), 0, dp(16))
             textSize = 16f
+        })
+        button(R.string.status_settings) { startActivity(Intent(this, com.xiaqui.bubble.status.StatusActivity::class.java)) }
+        controls.addView(TextView(this).apply {
+            setText(R.string.reading_settings)
+            textSize = 21f
+            setPadding(0, dp(18), 0, dp(6))
         })
         sharingStatus = TextView(this).apply {
             setText(R.string.projection_ended)
@@ -235,6 +242,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        com.xiaqui.bubble.status.StatusRuntime.restore(this)
         sharingStatus.visibility =
             if (preferences.getBoolean(ProjectionService.SHARING_ENDED, false)) View.VISIBLE else View.GONE
         resumeReader.visibility = if (ProjectionService.hasReadingSession()) View.VISIBLE else View.GONE
