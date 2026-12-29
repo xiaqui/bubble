@@ -1,0 +1,14 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "stage": "24.1",
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "review_comment": 8188712514,
+  "result": "012988d7d607cf2902593e73815e78c7986ee0b0",
+  "terminal_turn": "01a2c223-8e94-7325-b3f2-26350b0a4953",
+  "reason": "product PASS, only durable private storage unresolved; browser Save as failed; one focused existing task preservation attempt",
+  "model": "Astra High Fast",
+  "scope": "preserve existing APK, no product changes and no stage24.2 until verified",
+  "time": "2026-12-29T14:28:21.444Z"
+}
