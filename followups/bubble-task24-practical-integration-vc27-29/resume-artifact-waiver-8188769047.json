@@ -1,0 +1,20 @@
+{
+  "seat": "C",
+  "order": "bubble-task24-practical-integration-vc27-29",
+  "stage": "24.2",
+  "pr": 17,
+  "task_id": "6b338b90-d984-83ee-b68a-6750a12c00fc",
+  "prior_terminal_turn": "01a2c223-8e94-7325-b3f2-26350b0a4953",
+  "head": "f2b76302fcabcbb3ba8df98a819a2056243da05d",
+  "fixed_task": "22f3c002f30a6f337cb1114ad1d2e4d2df5730d8",
+  "review_comment": 8188712514,
+  "review_result": "012988d7d607cf2902593e73815e78c7986ee0b0",
+  "owner_authorization_comment": 8188769047,
+  "owner_id": 211678437,
+  "scope": "defer durable artifact preservation only; preserve existing APK copy/hash/rebuild; same task next 24.2 stage; 24.3 after independent review",
+  "artifact_durable": false,
+  "prior_preservation_claim": "d3ef5d599a76b77fe834152874c2e50f48348b40",
+  "prior_preservation_claim_status": "superseded before any send; browser Save as failed; no separate preservation turn",
+  "model": "Astra High Fast",
+  "time": "2026-12-29T14:29:36.456Z"
+}
